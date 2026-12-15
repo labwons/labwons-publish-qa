@@ -1,0 +1,46 @@
+# ┌ 변경 이력 (Change Log) ─────────────────────────────
+# │ DATE             | AUTHOR | 수정내용
+# │ 2026-12-15 13:29 | 아영   | 신규 생성 · 격리 Pages 수동 배포
+# └─────────────────────────────────────────────────────
+name: QA Pages
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        required: true
+        description: QA main commit
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: qa-pages
+  cancel-in-progress: false
+jobs:
+  pages:
+    if: github.repository == 'labwons/labwons-publish-qa' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check deployment commit and site scope
+        env:
+          EXPECTED: ${{ inputs.expected_sha }}
+        run: |
+          test "$GITHUB_SHA" = "$EXPECTED"
+          test -f docs/index.html && test ! -e docs/CNAME
+          test -z "$(find docs -type l -print -quit)"
+          test -z "$(find docs -type f | grep -Ev '^docs/(index.html|robots.txt|sitemap.xml|feed.xml|bubble/index.html|stocks/[0-9]{6}/index.html)$' || true)"
+      - name: QA configuration presence only
+        env:
+          ACCOUNT: ${{ (vars.R2_QA_ACCOUNT_ID != '' || secrets.R2_QA_ACCOUNT_ID != '') }}
+          BUCKET: ${{ (vars.R2_QA_BUCKET != '' || secrets.R2_QA_BUCKET != '') }}
+          KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID != '' }}
+          READ_SECRET: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY != '' }}
+        run: echo "QA presence account=$ACCOUNT bucket=$BUCKET key=$KEY_ID secret=$READ_SECRET"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - uses: actions/deploy-pages@v4
