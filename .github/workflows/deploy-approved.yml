@@ -1,0 +1,201 @@
+# ┌ 변경 이력 (Change Log) ─────────────────────────────
+# │ DATE             | AUTHOR | 수정내용
+# │ 2026-12-15 08:35 | 가희   | 신규 제안 — ADR-0007 승인 산출물 배포(검증→단일 커밋→Pages→영수증)
+# │ 2026-12-15 13:31 | 아영   | QA 수동 실행·안전 추출·배포 대조
+# └─────────────────────────────────────────────────────
+name: QA approved bundle
+on:
+  workflow_dispatch:
+    inputs:
+      preflight:
+        type: boolean
+        default: true
+        description: Only check configuration
+      synthetic:
+        type: boolean
+        default: false
+        description: Confirm synthetic QA inputs
+      build_id:
+        description: "승인 build_id (예: 20261215-153500-abcd)"
+        required: false
+      set_sha256:
+        description: "산출물 세트 지문 (sha256:…)"
+        required: false
+      trading_date:
+        description: "거래일 (YYYYMMDD)"
+        required: false
+      bundle_key:
+        description: "R2 번들 키 (artifacts/{build_id}/bundle.tar.zst)"
+        required: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: labwons-approved-deploy
+  cancel-in-progress: false
+
+jobs:
+  configuration:
+    if: github.repository == 'labwons/labwons-publish-qa' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: qa-deploy
+    permissions: {}
+    steps:
+      - name: Check isolated settings
+        env:
+          ACCOUNT: ${{ vars.R2_QA_ACCOUNT_ID != '' || secrets.R2_QA_ACCOUNT_ID != '' }}
+          BUCKET: ${{ vars.R2_QA_BUCKET != '' || secrets.R2_QA_BUCKET != '' }}
+          KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID != '' }}
+          READ_SECRET: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY != '' }}
+          OTHER_QA_PAIR: ${{ secrets.R2_QA_ACCESS_KEY_ID != '' && secrets.R2_QA_SECRET_ACCESS_KEY != '' }}
+        run: |
+          echo "QA presence account=$ACCOUNT bucket=$BUCKET key=$KEY_ID secret=$READ_SECRET other_pair=$OTHER_QA_PAIR"
+          test "$ACCOUNT:$BUCKET:$KEY_ID:$READ_SECRET" = true:true:true:true
+  deploy:
+    needs: configuration
+    if: inputs.synthetic && !inputs.preflight && github.repository == 'labwons/labwons-publish-qa' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: qa-deploy
+    env:
+      BUILD_ID: ${{ inputs.build_id }}
+      SET_SHA256: ${{ inputs.set_sha256 }}
+      TRADING_DATE: ${{ inputs.trading_date }}
+      BUNDLE_KEY: ${{ inputs.bundle_key }}
+      DEADLINE_SECONDS: "900"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python -m pip install --quiet boto3
+
+      - name: Validate dispatch inputs
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          build_id, digest = os.environ["BUILD_ID"], os.environ["SET_SHA256"]
+          day, key = os.environ["TRADING_DATE"], os.environ["BUNDLE_KEY"]
+          if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-z]{4}", build_id or ""):
+              sys.exit(f"invalid build_id: {build_id!r}")
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""):
+              sys.exit("invalid set_sha256")
+          if not re.fullmatch(r"\d{8}", day or ""):
+              sys.exit("invalid trading_date")
+          if key != f"artifacts/{build_id}/bundle.tar.zst":
+              sys.exit("bundle_key is outside the approved build prefix")
+          print(f"dispatch OK build={build_id} set={digest[:19]}… trading_date={day}")
+          PY
+
+      - name: Download bundle read-only
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY }}
+          PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          import re, boto3
+          qa = os.environ["R2_BUCKET"]
+          if not re.fullmatch(r"[a-z0-9][a-z0-9-]*-(qa|test)", qa) or qa in ("labwons-data", os.environ["PROD_BUCKET"]):
+              raise SystemExit("isolated QA bucket required")
+          if not re.fullmatch(r"[a-f0-9]{32}", os.environ["R2_ACCOUNT_ID"], re.I):
+              raise SystemExit("invalid account")
+          if not os.environ["R2_ACCESS_KEY_ID"] or not os.environ["R2_SECRET_ACCESS_KEY"]:
+              raise SystemExit("missing QA read credentials")
+          from botocore.config import Config
+          client = boto3.client("s3",
+              endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+              aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+              config=Config(signature_version="s3v4", retries={"max_attempts": 3}))
+          bucket, build = os.environ["R2_BUCKET"], os.environ["BUILD_ID"]
+          work = pathlib.Path("_approved"); work.mkdir(exist_ok=True)
+          set_key = f"artifacts/{build}/set.json"
+          client.download_file(bucket, set_key, str(work / "set.json"))
+          client.download_file(bucket, os.environ["BUNDLE_KEY"], str(work / "bundle.tar.zst"))
+          document = json.loads((work / "set.json").read_text(encoding="utf-8"))
+          if document.get("build_id") != build:
+              raise SystemExit("set.json build_id mismatch")
+          if document.get("set_sha256") != os.environ["SET_SHA256"]:
+              raise SystemExit("set.json set_sha256 mismatch")
+          if str(document.get("trading_date")).replace("-", "") != os.environ["TRADING_DATE"]:
+              raise SystemExit("set.json trading_date mismatch")
+          print(f"downloaded {len(document.get('members', {}))} members")
+          PY
+
+      - name: Verify set checksum and extract
+        run: python scripts/verify_qa.py
+      - name: Apply approved set to docs (members only)
+        run: |
+          python - <<'PY'
+          import json, pathlib, shutil
+          work = pathlib.Path("_approved"); root = work / "extract"
+          document = json.loads((work / "set.json").read_text(encoding="utf-8"))
+          mapping = {"index.html": "docs/index.html", "bubble.html": "docs/bubble/index.html",
+                     "sitemap.xml": "docs/sitemap.xml", "feed.xml": "docs/feed.xml"}
+          old = {p.relative_to("docs").as_posix() for p in pathlib.Path("docs/stocks").glob("*/index.html")}
+          if old - set(document["members"]):
+              raise SystemExit("previous stock pages not covered by approved set")
+          for name in document["members"]:
+              if name in mapping:
+                  target = pathlib.Path(mapping[name])
+              elif name.startswith("stocks/"):
+                  target = pathlib.Path("docs") / name
+              else:
+                  continue  # marketmap.html 등 비배포 구성원
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(root / name, target)
+              print(f"applied {name} → {target}")
+          PY
+
+      - run: python scripts/check_site.py
+      - name: Commit single approved change
+        id: commit
+        run: |
+          git config user.name 'labwons.deploy'
+          git config user.email '122770260+labwons@users.noreply.github.com'
+          git add -- docs
+          if git diff --cached --quiet; then
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "NOOP — docs already match the approved set"
+            exit 0
+          fi
+          git commit -m "[labwons.deploy] build=${BUILD_ID} set=${SET_SHA256:7:12} trading_date=${TRADING_DATE}"
+          git push origin HEAD:main
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch and verify exact Pages run
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          id=$(gh api -X POST "$api/workflows/deploy.yml/dispatches" -f ref=main \
+            -f "inputs[expected_sha]=$COMMIT" -F return_run_details=true --jq .workflow_run_id)
+          [[ "$id" =~ ^[0-9]+$ ]]
+          timeout "$DEADLINE_SECONDS" gh run watch "$id" --interval 10 --exit-status
+          gh api "$api/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$COMMIT" --argjson id "$id" '
+            .repository.full_name == $repo and .id == $id and .head_sha == $sha and
+            .path == ".github/workflows/deploy.yml" and .head_branch == "main" and
+            .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"'
+          python scripts/check_site.py --http
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg commit "$COMMIT" --argjson run_id "$id" \
+            --arg build_id "$BUILD_ID" --arg set_sha256 "$SET_SHA256" --arg bundle_key "$BUNDLE_KEY" \
+            '{repo:$repo,commit:$commit,run_id:$run_id,build_id:$build_id,set_sha256:$set_sha256,bundle_key:$bundle_key,conclusion:"success",http_verified:true}' >> "$GITHUB_STEP_SUMMARY"

@@ -40,6 +40,7 @@ jobs:
           KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID != '' }}
           READ_SECRET: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY != '' }}
         run: echo "QA presence account=$ACCOUNT bucket=$BUCKET key=$KEY_ID secret=$READ_SECRET"
+      - run: python3 scripts/check_site.py
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
