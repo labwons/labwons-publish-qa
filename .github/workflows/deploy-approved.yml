@@ -5,6 +5,7 @@
 # │ 2026-12-16 18:30 | 가희   | ISS-0020 단일 QA — track(system/service) 경로·전체 트리 보존·공유 락 확인·롤백 인계 YAML
 # │ 2026-12-17 09:30 | 가희   | 최종 결함 보완 — 부모 실행 ID·공유 락 소유자 결속 전달, 롤백 전 과정 공유 락 획득·승계
 # │ 2026-12-17 10:05 | 가희   | 최종 병합 전 제한 보완 — 공개 QA Pages 서비스 자산 차단(public scope·rights_confirmed), 상태별 check_site
+# │ 2026-12-17 10:51 | 아영   | 준비 실행과 트랙에 잠금 소유자 결속
 # └─────────────────────────────────────────────────────
 # 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy-approved.yml`
 # 인계용(미푸시). 기존 v4 파일을 수정하지 않고 이 파일과 diff 를 채연 실장이 검토·등록한다.
@@ -173,7 +174,7 @@ jobs:
               if not re.fullmatch(r"[0-9a-f]{40}", target or ""):
                   sys.exit("rollback requires rollback_target_commit")
           else:
-              if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,63}", os.environ.get("LOCK_OWNER") or ""):
+              if not re.fullmatch(rf"prepare:{track}:[1-9][0-9]*-[1-9][0-9]*", os.environ.get("LOCK_OWNER") or ""):
                   sys.exit("invalid lock_owner")
               if not re.fullmatch(r"[0-9a-f]{32}", os.environ.get("LOCK_UUID") or ""):
                   sys.exit("invalid lock_uuid")
