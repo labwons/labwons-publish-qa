@@ -6,7 +6,7 @@
 # │ 2026-12-17 09:30 | 가희   | 최종 결함 보완 — 부모 실행 ID·공유 락 소유자 결속 전달, 롤백 전 과정 공유 락 획득·승계
 # │ 2026-12-17 10:05 | 가희   | 최종 병합 전 제한 보완 — 공개 QA Pages 서비스 자산 차단(public scope·rights_confirmed), 상태별 check_site
 # │ 2026-12-17 10:51 | 아영   | 준비 실행과 트랙에 잠금 소유자 결속
-# │ 2026-12-17 11:04 | 아영   | Pages 요청 전 원격 main 반영 연속 확인
+# │ 2026-12-17 11:04 | 아영   | 원격 main 및 반환된 자식 실행 결속 확인
 # └─────────────────────────────────────────────────────
 # 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy-approved.yml`
 # 인계용(미푸시). 기존 v4 파일을 수정하지 않고 이 파일과 diff 를 채연 실장이 검토·등록한다.
@@ -443,9 +443,13 @@ jobs:
             -f "inputs[rights_confirmed]=$RIGHTS_CONFIRMED" \
             -F return_run_details=true --jq .workflow_run_id)
           [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "$api/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$COMMIT" --argjson id "$id" --arg title "QA Pages W3-$PARENT_RUN_ID @ $COMMIT" '
+            .repository.full_name == $repo and .id == $id and .display_title == $title and .head_sha == $sha and
+            .path == ".github/workflows/deploy.yml" and .head_branch == "main" and
+            .event == "workflow_dispatch"'
           timeout "$DEADLINE_SECONDS" gh run watch "$id" --interval 10 --exit-status
-          gh api "$api/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$COMMIT" --argjson id "$id" '
-            .repository.full_name == $repo and .id == $id and .head_sha == $sha and
+          gh api "$api/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$COMMIT" --argjson id "$id" --arg title "QA Pages W3-$PARENT_RUN_ID @ $COMMIT" '
+            .repository.full_name == $repo and .id == $id and .display_title == $title and .head_sha == $sha and
             .path == ".github/workflows/deploy.yml" and .head_branch == "main" and
             .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"'
           echo "pages_run_id=$id" >> "$GITHUB_ENV"
