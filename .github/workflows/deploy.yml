@@ -5,6 +5,7 @@
 # │ 2026-12-17 09:30 | 가희   | 최종 결함 보완 — 부모 실행 ID·공유 락 소유자 결속 검증(deploy_binding.py 와 동일)
 # │ 2026-12-17 10:05 | 가희   | 최종 병합 전 제한 보완 — legacy_root/system_mounted/service_switched 상태별 검증·공개 서비스 권리 확인
 # │ 2026-12-17 10:51 | 아영   | 잠금 검증 전 기존 boto3 의존성 설치
+# │ 2026-12-17 11:40 | 아영   | 실제 실행과 체크아웃을 배포 SHA에 결속
 # └─────────────────────────────────────────────────────
 # 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy.yml` (인계용, 미푸시)
 # - 하나의 Pages 배포가 전체 사이트다. 트리 전체(서비스 루트 · `/system/` · 고정 자산 · robots)를
@@ -16,6 +17,7 @@
 #   (`locks/isolated-eod.lock`)을 읽기 전용으로 대조한다. 부모의 `head_sha` 가 이 배포 커밋의
 #   부모여야 하고, 잠금 임대(소유자·UUID·세대·트랙·build_id·기준 SHA·만료)가 일치해야 한다.
 name: QA Pages
+run-name: QA Pages W3-${{ inputs.parent_run_id }} @ ${{ inputs.expected_sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -61,8 +63,15 @@ jobs:
     runs-on: ubuntu-latest
     environment: github-pages
     steps:
+      - name: Reject a stale dispatch before checkout
+        env:
+          EXPECTED: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$EXPECTED" ]]
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -128,11 +137,22 @@ jobs:
               output = subprocess.check_output(["gh", "api", path], text=True)
               return json.loads(output)
 
+          repo = os.environ["GITHUB_REPOSITORY"]
+          child = gh_api(f"repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
           parent = gh_api(f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{parent_run_id}")
           commit = gh_api(f"repos/{os.environ['GITHUB_REPOSITORY']}/commits/{expected}")
           parents = [str(p.get("sha") or "") for p in (commit.get("parents") or [])]
           parent_head = str(parent.get("head_sha") or "")
           run_checks = {
+              "child_id": str(child.get("id")) == os.environ["GITHUB_RUN_ID"],
+              "child_title": child.get("display_title") == f"QA Pages W3-{parent_run_id} @ {expected}",
+              "child_path": child.get("path") == ".github/workflows/deploy.yml",
+              "child_event": child.get("event") == "workflow_dispatch",
+              "child_branch": child.get("head_branch") == "main",
+              "child_sha": child.get("head_sha") == expected == os.environ["GITHUB_SHA"],
+              "checkout": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == expected,
+              "commit_sha": commit.get("sha") == expected and len(parents) == 1,
+              "repositories": all(run.get("repository", {}).get("full_name") == repo for run in (parent, child)),
               "parent_run_id": int(parent.get("id") or 0) == int(parent_run_id),
               "parent_run_workflow": str(parent.get("path") or "") == ".github/workflows/deploy-approved.yml",
               "parent_run_event": str(parent.get("event") or "") == "workflow_dispatch",
@@ -247,4 +267,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
+      - name: Recheck approved commit before deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
       - uses: actions/deploy-pages@v4
