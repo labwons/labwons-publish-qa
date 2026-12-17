@@ -8,6 +8,7 @@
 # │ 2026-12-17 10:51 | 아영   | 준비 실행과 트랙에 잠금 소유자 결속
 # │ 2026-12-17 11:04 | 아영   | 원격 main 및 반환된 자식 실행 결속 확인
 # │ 2026-12-17 13:17 | 아영   | 첫 복구 전용 임대와 빈 커밋 결속
+# │ 2026-12-17 13:44 | 아영   | 자식 실행 진단과 종료 확인 후 임대 해제
 # └─────────────────────────────────────────────────────
 # 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy-approved.yml`
 # 인계용(미푸시). 기존 v4 파일을 수정하지 않고 이 파일과 diff 를 채연 실장이 검토·등록한다.
@@ -433,6 +434,7 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch and verify exact Pages run
+        id: pages_dispatch
         if: steps.commit.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -443,6 +445,8 @@ jobs:
           DISPATCH_LOCK_GENERATION: ${{ endsWith(inputs.transition, '_rollback') && steps.rollback_lock.outputs.generation || inputs.lock_generation }}
         run: |
           set -euo pipefail
+          marker="$RUNNER_TEMP/pages-dispatch"
+          printf 'not_sent\n' > "$marker"
           api="repos/$GITHUB_REPOSITORY/actions"
           # 공개 QA Pages — 서비스 트랙 비롤백 전환은 `--deploy-scope public` 검증을 통과한 뒤에만
           # 이 스텝에 도달한다. 서비스 상태 배포는 rights_confirmed=true 일 때만 deploy.yml 이 허용한다.
@@ -469,6 +473,8 @@ jobs:
             echo "::error::QA main did not converge before Pages dispatch"
             exit 1
           fi
+          # Mark intent before POST. An ambiguous dispatch must keep the lease.
+          printf 'unknown\n' > "$marker"
           id=$(gh api -X POST "$api/workflows/deploy.yml/dispatches" -f ref=main \
             -f "inputs[expected_sha]=$COMMIT" \
             -f "inputs[parent_run_id]=$PARENT_RUN_ID" \
@@ -480,15 +486,11 @@ jobs:
             -f "inputs[rights_confirmed]=$RIGHTS_CONFIRMED" \
             -F return_run_details=true --jq .workflow_run_id)
           [[ "$id" =~ ^[0-9]+$ ]]
-          gh api "$api/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$COMMIT" --argjson id "$id" --arg title "QA Pages W3-$PARENT_RUN_ID @ $COMMIT" '
-            .repository.full_name == $repo and .id == $id and .display_title == $title and .head_sha == $sha and
-            .path == ".github/workflows/deploy.yml" and .head_branch == "main" and
-            .event == "workflow_dispatch"'
+          printf '%s\n' "$id" > "$marker"
+          echo "dispatched_child_id=$id" >> "$GITHUB_ENV"
+          python scripts/pages_child.py bind
           timeout "$DEADLINE_SECONDS" gh run watch "$id" --interval 10 --exit-status
-          gh api "$api/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$COMMIT" --argjson id "$id" --arg title "QA Pages W3-$PARENT_RUN_ID @ $COMMIT" '
-            .repository.full_name == $repo and .id == $id and .display_title == $title and .head_sha == $sha and
-            .path == ".github/workflows/deploy.yml" and .head_branch == "main" and
-            .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"'
+          python scripts/pages_child.py success
           echo "pages_run_id=$id" >> "$GITHUB_ENV"
           python scripts/check_site.py --http --transition "$TRANSITION"
 
@@ -528,6 +530,7 @@ jobs:
               "tree_sha": tree,
               "w3_run_id": int(os.environ["GITHUB_RUN_ID"]),
               "parent_run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "dispatched_child_id": os.environ.get("dispatched_child_id") or None,
               "pages_run_id": int(pages_run) if pages_run.isdigit() else None,
               "lock": lock,
               "recovery": os.environ.get("RECOVERY") == "true",
@@ -553,8 +556,18 @@ jobs:
           path: track-deploy-evidence.json
           if-no-files-found: warn
 
+      - name: Confirm child termination before failure cleanup
+        id: child_settled
+        timeout-minutes: 3
+        if: ${{ always() && (failure() || cancelled()) && endsWith(inputs.transition, '_rollback') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+          DISPATCH_OUTCOME: ${{ steps.pages_dispatch.outcome }}
+        run: python scripts/pages_child.py settle
+
       - name: Release rollback shared lock on failure
-        if: ${{ failure() && endsWith(inputs.transition, '_rollback') }}
+        if: ${{ always() && steps.child_settled.outcome == 'success' && endsWith(inputs.transition, '_rollback') }}
         env:
           R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
           R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
@@ -585,14 +598,18 @@ jobs:
               current = json.loads(response["Body"].read())
               etag = response.get("ETag")
           except ClientError as error:
-              print("no shared lock to release: " + type(error).__name__)
-              sys.exit(0)
+              if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                  print("shared lock already absent")
+                  sys.exit(0)
+              raise
           owned = (current.get("owner") == lease.get("owner")
                    and current.get("uuid") == lease.get("uuid")
                    and int(current.get("generation") or 0) == int(lease.get("generation") or 0))
           if not owned:
               print("shared lock owner changed — not releasing")
               sys.exit(0)
-          client.delete_object(Bucket=bucket, Key=key, **({"IfMatch": etag} if etag else {}))
+          if not etag:
+              sys.exit("missing lock ETag; retaining lease")
+          client.delete_object(Bucket=bucket, Key=key, IfMatch=etag)
           print("rollback shared lock released on failure")
           PY
