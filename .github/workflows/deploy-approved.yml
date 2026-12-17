@@ -6,6 +6,7 @@
 # │ 2026-12-17 09:30 | 가희   | 최종 결함 보완 — 부모 실행 ID·공유 락 소유자 결속 전달, 롤백 전 과정 공유 락 획득·승계
 # │ 2026-12-17 10:05 | 가희   | 최종 병합 전 제한 보완 — 공개 QA Pages 서비스 자산 차단(public scope·rights_confirmed), 상태별 check_site
 # │ 2026-12-17 10:51 | 아영   | 준비 실행과 트랙에 잠금 소유자 결속
+# │ 2026-12-17 11:04 | 아영   | Pages 요청 전 원격 main 반영 연속 확인
 # └─────────────────────────────────────────────────────
 # 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy-approved.yml`
 # 인계용(미푸시). 기존 v4 파일을 수정하지 않고 이 파일과 diff 를 채연 실장이 검토·등록한다.
@@ -411,6 +412,25 @@ jobs:
           RIGHTS_CONFIRMED=false
           if [ "$TRACK" = "service" ] && [ "$TRANSITION" != "service_rollback" ]; then
             RIGHTS_CONFIRMED=true
+          fi
+          # Git push 직후 이전 SHA가 보일 수 있다. 다른 커밋이 끼면 요청하지 않는다.
+          matches=0
+          for attempt in {1..12}; do
+            observed=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            if [[ "$observed" == "$COMMIT" ]]; then
+              matches=$((matches + 1))
+              if (( matches >= 3 )); then break; fi
+            elif [[ "$observed" == "$BASE_COMMIT" ]]; then
+              matches=0
+            else
+              echo "::error::Unexpected QA main commit before Pages dispatch"
+              exit 1
+            fi
+            sleep 3
+          done
+          if (( matches < 3 )); then
+            echo "::error::QA main did not converge before Pages dispatch"
+            exit 1
           fi
           id=$(gh api -X POST "$api/workflows/deploy.yml/dispatches" -f ref=main \
             -f "inputs[expected_sha]=$COMMIT" \
