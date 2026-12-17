@@ -7,6 +7,7 @@
 # │ 2026-12-17 10:05 | 가희   | 최종 병합 전 제한 보완 — 공개 QA Pages 서비스 자산 차단(public scope·rights_confirmed), 상태별 check_site
 # │ 2026-12-17 10:51 | 아영   | 준비 실행과 트랙에 잠금 소유자 결속
 # │ 2026-12-17 11:04 | 아영   | 원격 main 및 반환된 자식 실행 결속 확인
+# │ 2026-12-17 13:17 | 아영   | 첫 복구 전용 임대와 빈 커밋 결속
 # └─────────────────────────────────────────────────────
 # 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy-approved.yml`
 # 인계용(미푸시). 기존 v4 파일을 수정하지 않고 이 파일과 diff 를 채연 실장이 검토·등록한다.
@@ -39,6 +40,10 @@ name: QA approved bundle (track)
 on:
   workflow_dispatch:
     inputs:
+      recover_0020:
+        description: "ISS-0020 only — approved initial rollback"
+        type: boolean
+        default: false
       preflight:
         type: boolean
         default: true
@@ -129,8 +134,12 @@ jobs:
       LOCK_OWNER: ${{ inputs.lock_owner }}
       LOCK_UUID: ${{ inputs.lock_uuid }}
       LOCK_GENERATION: ${{ inputs.lock_generation }}
+      RECOVERY: ${{ inputs.recover_0020 }}
       DEADLINE_SECONDS: "900"
     steps:
+      - name: Pin recovery code before checkout
+        if: inputs.recover_0020
+        run: test "$GITHUB_SHA" = "$BASE_COMMIT"
       - name: Checkout exact base commit
         uses: actions/checkout@v5
         with:
@@ -189,6 +198,16 @@ jobs:
           print(f"dispatch OK track={track} transition={transition} build={build} base={base[:12]}")
           PY
 
+      - name: Verify approved recovery baseline
+        if: inputs.recover_0020
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY }}
+          PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
+        run: python scripts/recovery_guard.py
+
       - name: Acquire rollback shared run lock (conditional write)
         if: ${{ endsWith(inputs.transition, '_rollback') }}
         id: rollback_lock
@@ -229,6 +248,8 @@ jobs:
               if code not in ("NoSuchKey", "404"):
                   raise
               existing, etag = None, None
+          if existing is not None and os.environ.get("RECOVERY") == "true":
+              sys.exit("recovery requires an absent lock")
           if existing is not None:
               try:
                   expires = datetime.datetime.fromisoformat(str(existing.get("expires_at")).replace("Z", "+00:00"))
@@ -349,12 +370,13 @@ jobs:
           PY
 
       - name: Prepare rollback target tree
-        if: ${{ endsWith(inputs.transition, '_rollback') }}
+        if: ${{ !inputs.recover_0020 && endsWith(inputs.transition, '_rollback') }}
         run: |
           rm -rf _rollback_target && mkdir -p _rollback_target
           git archive "$ROLLBACK_TARGET_COMMIT" docs | tar -x -C _rollback_target
 
       - name: Verify and apply track bundle to docs
+        if: ${{ !inputs.recover_0020 }}
         run: |
           if [ "${TRANSITION}" = "service_rollback" ] || [ "${TRANSITION}" = "system_rollback" ]; then
             python scripts/apply_track_bundle.py --docs docs --track "$TRACK" \
@@ -375,19 +397,34 @@ jobs:
           TRANSITION: ${{ inputs.transition }}
         run: python scripts/check_site.py --transition "$TRANSITION"
 
+      - name: Recheck recovery lease and pointer
+        if: inputs.recover_0020
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY }}
+          PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
+        run: python scripts/recovery_guard.py _approved/lock-lease.json
+
       - name: Commit single approved change
         id: commit
         run: |
           git config user.name 'labwons.deploy'
           git config user.email '122770260+labwons@users.noreply.github.com'
           git add -- docs
-          if git diff --cached --quiet; then
+          if [ "$RECOVERY" = true ]; then
+            git diff --cached --quiet
+            git commit --allow-empty -m "[labwons.deploy] track=system build=$BUILD_ID transition=system_rollback recovery=$GITHUB_RUN_ID"
+            test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$BASE_COMMIT^{tree}")"
+          elif git diff --cached --quiet; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             echo "NOOP — docs already match the approved track state"
             exit 0
+          else
+            git commit -m "[labwons.deploy] track=${TRACK} build=${BUILD_ID} set=${SET_SHA256:7:12} trading_date=${TRADING_DATE} transition=${TRANSITION}"
           fi
-          git commit -m "[labwons.deploy] track=${TRACK} build=${BUILD_ID} set=${SET_SHA256:7:12} trading_date=${TRADING_DATE} transition=${TRANSITION}"
           git fetch origin main
           test "$(git rev-parse origin/main)" = "$BASE_COMMIT" || {
             echo "::error::main advanced during deployment — refusing non-linear overwrite"; exit 1; }
@@ -493,6 +530,7 @@ jobs:
               "parent_run_id": int(os.environ["GITHUB_RUN_ID"]),
               "pages_run_id": int(pages_run) if pages_run.isdigit() else None,
               "lock": lock,
+              "recovery": os.environ.get("RECOVERY") == "true",
               "pushed": os.environ.get("PUSHED", "true") == "true",
               "http_verified": bool(pages_run),
           }

@@ -1,0 +1,56 @@
+# ┌ 변경 이력 (Change Log) ─────────────────────────────
+# │ DATE             | AUTHOR | 수정내용
+# │ 2026-12-17 13:20 | 아영   | 신규 생성 — 복구 전용 읽기 전용 회귀
+# └─────────────────────────────────────────────────────
+name: Recovery guard regression
+on:
+  pull_request:
+    paths:
+      - scripts/recovery_guard.py
+      - .github/workflows/recovery-ci.yml
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    if: github.head_ref == 'ahyoung/iss0020-dispatch-guard'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rehearse squash and empty commit without a remote push
+        run: |
+          set -euo pipefail
+          git config user.name qa-test
+          git config user.email qa-test@example.invalid
+          base=4db64fea8750b2de17e51ad751d14aae2fad25ee
+          head=$(git commit-tree HEAD^{tree} -p "$base" -m rehearsal)
+          git switch --detach "$head"
+          python - <<'PY'
+          import io, subprocess
+          from unittest.mock import patch
+          from scripts import recovery_guard as guard
+          head = guard.git("rev-parse", "HEAD")
+          env = dict(GITHUB_SHA=head, BASE_COMMIT=head, ROLLBACK_TARGET_COMMIT=guard.M,
+                     BUILD_ID=guard.BUILD, TRACK="system", TRANSITION="system_rollback",
+                     TRADING_DATE="20261211", GITHUB_RUN_ATTEMPT="1")
+          with patch("urllib.request.urlopen") as fetch:
+              pages = []
+              for path in guard.git("ls-tree", "-r", "--name-only", guard.P, "docs").splitlines():
+                  response = io.BytesIO(subprocess.check_output(["git", "show", guard.P + ":" + path]))
+                  response.url = "https://labwons.github.io/labwons-publish-qa/" + path[5:]
+                  pages.append(response)
+              fetch.side_effect = pages
+              guard.verify_revision(env)
+              assert fetch.call_count == 15
+              for field in ("BASE_COMMIT", "GITHUB_SHA", "TRACK", "ROLLBACK_TARGET_COMMIT", "BUILD_ID"):
+                  try:
+                      guard.verify_revision({**env, field: "bad"})
+                  except SystemExit:
+                      continue
+                  raise AssertionError(field)
+          PY
+          git commit --allow-empty -m rehearsal
+          test "$(git rev-parse HEAD^)" = "$head"
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$head^{tree}")"
