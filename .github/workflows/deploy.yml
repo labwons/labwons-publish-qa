@@ -1,7 +1,19 @@
 # ┌ 변경 이력 (Change Log) ─────────────────────────────
 # │ DATE             | AUTHOR | 수정내용
 # │ 2026-12-15 13:29 | 아영   | 신규 생성 · 격리 Pages 수동 배포
+# │ 2026-12-16 18:30 | 가희   | ISS-0020 단일 QA — 서비스 루트 + /system 트랙·고정 자산 허용 목록
+# │ 2026-12-17 09:30 | 가희   | 최종 결함 보완 — 부모 실행 ID·공유 락 소유자 결속 검증(deploy_binding.py 와 동일)
+# │ 2026-12-17 10:05 | 가희   | 최종 병합 전 제한 보완 — legacy_root/system_mounted/service_switched 상태별 검증·공개 서비스 권리 확인
 # └─────────────────────────────────────────────────────
+# 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy.yml` (인계용, 미푸시)
+# - 하나의 Pages 배포가 전체 사이트다. 트리 전체(서비스 루트 · `/system/` · 고정 자산 · robots)를
+#   정확한 허용 목록으로 검사하고 `scripts/check_site.py` 로 두 트랙의 링크·자산·robots 바이트를 확인한다.
+# - `concurrency: qa-pages` 는 W3(`labwons-approved-deploy`)와 다른 그룹이다 — 부모가 자식 종료를
+#   기다리므로 같은 그룹이면 교착된다.
+# - 단독 실행 금지: `parent_run_id`(W3 `deploy-approved.yml` 실행)와 `lock_owner`/`lock_uuid`/
+#   `lock_generation`/`track`/`build_id`/`transition` 을 필수로 받아 GitHub 실행 API 와 R2 공유 잠금
+#   (`locks/isolated-eod.lock`)을 읽기 전용으로 대조한다. 부모의 `head_sha` 가 이 배포 커밋의
+#   부모여야 하고, 잠금 임대(소유자·UUID·세대·트랙·build_id·기준 SHA·만료)가 일치해야 한다.
 name: QA Pages
 on:
   workflow_dispatch:
@@ -9,8 +21,34 @@ on:
       expected_sha:
         required: true
         description: QA main commit
+      parent_run_id:
+        required: true
+        description: W3 (deploy-approved.yml) parent run id that dispatched this Pages run
+      lock_owner:
+        required: true
+        description: shared run lock lease owner
+      lock_uuid:
+        required: true
+        description: shared run lock lease uuid (32 hex)
+      lock_generation:
+        required: true
+        description: shared run lock lease generation
+      track:
+        required: true
+        description: "QA track system|service"
+      build_id:
+        required: true
+        description: approved build_id
+      transition:
+        required: true
+        description: W3 transition name
+      rights_confirmed:
+        required: false
+        default: "false"
+        description: "service_switched 공개 Pages 배포 허용 — W3 가 set.json 권리 확인(true)일 때만 전달"
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -25,14 +63,170 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Check deployment commit and site scope
+      - name: Verify parent run binding and shared lock lease (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.expected_sha }}
+          PARENT_RUN_ID: ${{ inputs.parent_run_id }}
+          LOCK_OWNER: ${{ inputs.lock_owner }}
+          LOCK_UUID: ${{ inputs.lock_uuid }}
+          LOCK_GENERATION: ${{ inputs.lock_generation }}
+          TRACK: ${{ inputs.track }}
+          BUILD_ID: ${{ inputs.build_id }}
+          TRANSITION: ${{ inputs.transition }}
+          R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY }}
+          PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
+        run: |
+          python - <<'PY'
+          import datetime, json, os, re, subprocess, sys
+          import boto3
+          from botocore.config import Config
+
+          expected = os.environ["EXPECTED"]
+          parent_run_id = os.environ["PARENT_RUN_ID"]
+          owner = os.environ["LOCK_OWNER"]
+          uuid = os.environ["LOCK_UUID"]
+          generation = os.environ["LOCK_GENERATION"]
+          track = os.environ["TRACK"]
+          build = os.environ["BUILD_ID"]
+          transition = os.environ["TRANSITION"]
+
+          problems = []
+          if not re.fullmatch(r"[0-9a-f]{40}", expected or ""):
+              problems.append("expected_sha")
+          if not re.fullmatch(r"[1-9][0-9]*", parent_run_id or ""):
+              problems.append("parent_run_id")
+          if str(parent_run_id) == os.environ.get("GITHUB_RUN_ID"):
+              problems.append("parent_run_id==self")
+          if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._:-]{0,127}", owner or ""):
+              problems.append("lock_owner")
+          if not re.fullmatch(r"[0-9a-f]{32}", uuid or ""):
+              problems.append("lock_uuid")
+          if not re.fullmatch(r"[1-9][0-9]*", generation or ""):
+              problems.append("lock_generation")
+          if track not in ("system", "service"):
+              problems.append("track")
+          if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,63}", build or ""):
+              problems.append("build_id")
+          allowed = ({"system_mount", "system_update", "system_rollback"} if track == "system"
+                     else {"service_switch", "service_update", "service_rollback"})
+          if transition not in allowed:
+              problems.append("transition")
+          if problems:
+              sys.exit("invalid Pages dispatch inputs: " + ", ".join(problems))
+
+          def gh_api(path):
+              output = subprocess.check_output(["gh", "api", path], text=True)
+              return json.loads(output)
+
+          parent = gh_api(f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{parent_run_id}")
+          commit = gh_api(f"repos/{os.environ['GITHUB_REPOSITORY']}/commits/{expected}")
+          parents = [str(p.get("sha") or "") for p in (commit.get("parents") or [])]
+          parent_head = str(parent.get("head_sha") or "")
+          run_checks = {
+              "parent_run_id": int(parent.get("id") or 0) == int(parent_run_id),
+              "parent_run_workflow": str(parent.get("path") or "") == ".github/workflows/deploy-approved.yml",
+              "parent_run_event": str(parent.get("event") or "") == "workflow_dispatch",
+              "parent_run_branch": str(parent.get("head_branch") or "") == "main",
+              "parent_run_state": (str(parent.get("status") or "") in ("in_progress", "completed")
+                                   and (parent.get("conclusion") in (None, "success"))),
+              "commit_from_parent_run": bool(parents) and len(parent_head) == 40 and parents[0] == parent_head,
+          }
+
+          message = subprocess.check_output(
+              ["git", "log", "-1", "--format=%s", expected], text=True).strip()
+          msg_checks = {
+              "commit_message_build": f"build={build}" in message,
+              "commit_message_track": f"track={track}" in message,
+              "commit_message_transition": f"transition={transition}" in message,
+          }
+
+          bucket = os.environ["R2_BUCKET"]
+          if bucket != "labwons-database-qa" or bucket == os.environ.get("PROD_BUCKET"):
+              sys.exit("isolated QA bucket required")
+          client = boto3.client("s3",
+              endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+              aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+              config=Config(signature_version="s3v4", retries={"max_attempts": 2}))
+          try:
+              lock = json.loads(client.get_object(Bucket=bucket, Key="locks/isolated-eod.lock")["Body"].read())
+          except Exception as error:
+              sys.exit(f"shared lock unavailable: {type(error).__name__}")
+          lock_checks = {
+              "lock_owner": lock.get("owner") == owner,
+              "lock_uuid": lock.get("uuid") == uuid,
+              "lock_generation": int(lock.get("generation") or 0) == int(generation),
+              "lock_track": lock.get("track") == track,
+              "lock_build_id": lock.get("build_id") == build,
+              "lock_base_sha": lock.get("base_sha") == parents[0] if parents else False,
+          }
+          try:
+              expires = datetime.datetime.fromisoformat(str(lock.get("expires_at")).replace("Z", "+00:00"))
+              if expires.tzinfo is None:
+                  expires = expires.replace(tzinfo=datetime.timezone.utc)
+              lock_checks["lock_not_expired"] = expires > datetime.datetime.now(datetime.timezone.utc)
+          except ValueError:
+              lock_checks["lock_not_expired"] = False
+
+          failed = [name for group in (run_checks, msg_checks, lock_checks)
+                    for name, ok in group.items() if not ok]
+          if failed:
+              sys.exit("Pages run binding failed: " + ", ".join(failed))
+          print("Pages child binding OK parent_run_id=%s commit=%s lock_owner=%s generation=%s" % (
+              parent_run_id, expected[:12], owner, generation))
+          PY
+      - name: Check deployment commit and whole Pages tree scope
         env:
           EXPECTED: ${{ inputs.expected_sha }}
+          TRANSITION: ${{ inputs.transition }}
+          RIGHTS_CONFIRMED: ${{ inputs.rights_confirmed }}
         run: |
+          set -euo pipefail
           test "$GITHUB_SHA" = "$EXPECTED"
           test -f docs/index.html && test ! -e docs/CNAME
           test -z "$(find docs -type l -print -quit)"
-          test -z "$(find docs -type f | grep -Ev '^docs/(index.html|robots.txt|sitemap.xml|feed.xml|bubble/index.html|stocks/[0-9]{6}/index.html)$' || true)"
+          if [ -d docs/system ]; then
+            if [ -f docs/src/THIRD_PARTY_NOTICES.txt ]; then STATE=service_switched
+            else STATE=system_mounted; fi
+          else
+            if [ -d docs/src ]; then
+              echo "::error::mixed state: service assets without system track"
+              exit 1
+            fi
+            STATE=legacy_root
+          fi
+          case "$TRANSITION:$STATE" in
+            system_mount:system_mounted|system_update:system_mounted|service_switch:service_switched|service_update:service_switched|system_rollback:legacy_root|system_rollback:system_mounted|service_rollback:system_mounted|service_rollback:service_switched) ;;
+            *) echo "::error::transition=$TRANSITION is not valid for state=$STATE"; exit 1 ;;
+          esac
+          case "$STATE" in
+            legacy_root)
+              allowed='^docs/(robots\.txt|index\.html|bubble/index\.html|feed\.xml|sitemap\.xml|stocks/[0-9]{6}/index\.html)$'
+              ;;
+            system_mounted)
+              test -f docs/system/index.html
+              allowed='^docs/(robots\.txt|index\.html|bubble/index\.html|feed\.xml|sitemap\.xml|stocks/[0-9]{6}/index\.html|system/(index\.html|bubble/index\.html|sitemap\.xml|feed\.xml|stocks/[0-9]{6}/index\.html))$'
+              ;;
+            service_switched)
+              test -f docs/system/index.html
+              test -f docs/src/THIRD_PARTY_NOTICES.txt
+              if [ -e docs/feed.xml ] || [ -e docs/sitemap.xml ]; then
+                echo "::error::service_switched state must not keep root feed.xml/sitemap.xml"
+                exit 1
+              fi
+              if [ "$RIGHTS_CONFIRMED" != "true" ]; then
+                echo "::error::public QA Pages service track blocked: rights_complete=false, live_deploy_allowed=false"
+                exit 1
+              fi
+              allowed='^docs/(robots\.txt|index\.html|bubble/index\.html|stocks/[0-9]{6}/index\.html|system/(index\.html|bubble/index\.html|sitemap\.xml|feed\.xml|stocks/[0-9]{6}/index\.html)|src/(css/(icon\.min\.css|select2\.min\.css|style\.min\.css|swiper-bundle\.min\.css|fonts/bootstrap-icons\.woff2?)|js/(jquery-3\.6\.1\.min\.js|labwons-1\.0\.0\.min\.js|lightweight-charts-5\.3\.0\.standalone\.production\.js|plotly-2\.35\.2-r0\.1\.min\.js|select2\.min\.js|swiper-bundle\.min\.js)|img/(favicon\.ico|footer-bg\.png|logo-footer\.png|logo-header\.png|logo-text\.png|reset\.png|search\.png|triangle_down\.png|undo\.png)|THIRD_PARTY_NOTICES\.txt))$'
+              ;;
+          esac
+          test -z "$(find docs -type f | grep -Ev "$allowed" || true)"
+          test ! -e docs/src/css/apexcharts.css && test ! -e docs/src/css/adsense.min.css
       - name: QA configuration presence only
         env:
           ACCOUNT: ${{ (vars.R2_QA_ACCOUNT_ID != '' || secrets.R2_QA_ACCOUNT_ID != '') }}
@@ -40,7 +234,10 @@ jobs:
           KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID != '' }}
           READ_SECRET: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY != '' }}
         run: echo "QA presence account=$ACCOUNT bucket=$BUCKET key=$KEY_ID secret=$READ_SECRET"
-      - run: python3 scripts/check_site.py
+      - name: Check QA site state, links and robots bytes
+        env:
+          TRANSITION: ${{ inputs.transition }}
+        run: python3 scripts/check_site.py --transition "$TRANSITION"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
