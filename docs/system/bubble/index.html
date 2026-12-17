@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  
+  <meta name="description" content="코스피와 코스닥 시가총액 중위값 이상의 약 1,300여개 종목을 2차원 산포도로 표시하였습니다. 종목 발굴에 유용하게 사용할 수 있습니다.">
+  <meta property="og:title" content="LAB￦ONS: 종목 분포">
+  <meta property="og:description" content="코스피와 코스닥 시가총액 중위값 이상의 약 1,300여개 종목을 2차원 산포도로 표시하였습니다. 종목 발굴에 유용하게 사용할 수 있습니다.">
+  <meta property="og:type" content="website">
+
+  
+  <meta name="google-site-verification" content="bacQQ5KRvmfMs3AgsuRVh2Imw23ahtlIVVMZZhdBI7A" />
+  <meta name="google-adsense-account" content="ca-pub-7507574593260609">
+  
+  <title>LAB￦ONS: 종목분포</title>
+  
+  <!-- Favicons -->
+  <!-- Dependencies -->
+  <!-- Google tag (gtag.js) -->
+  <!-- Google Tag Manager -->
+  <!-- End Google Tag Manager -->
+   
+  
+  <!-- CSS Files -->
+  <!-- Style Sheet -->
+  <style>
+    :root {
+      --slider-button-x: 20px;
+      --slider-button-y: 8px;
+    }
+    @media(max-width: 767px) {
+      :root {
+        --slider-button-x: 14px;
+        --slider-button-y: 14px;
+      } 
+    }
+    .service-nav {
+      flex: 0 0 auto;
+      margin-bottom: 6px;
+      padding: 0;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .service-nav .service-config,
+    .service-nav .service-search {
+      flex: 0 0 auto;
+      max-width: 40%;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    @media (max-width: 767px) {
+      .service-nav .service-config {
+        flex: 1 0 auto;
+        max-width: 100%;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: flex-start;
+      }
+    }
+
+    .service-nav .service-config .opt-x,
+    .service-nav .service-config .opt-y {
+      flex: 1 0 auto;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-start;
+    }
+
+    @media (max-width: 767px) {
+      .service-nav .service-config .opt-x,
+      .service-nav .service-config .opt-y {
+        width: 100%;
+      }
+    }
+    .service-nav .service-config .axis-name {
+      flex: 0 0 auto;
+      padding: 4px 8px;
+      color: #fff;
+      font-family: var(--font-family);
+      font-size: 14px;
+      font-weight: 700;
+      background-color: var(--nav-color);
+      border-radius: 4px;
+
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      vertical-align: middle;
+    }
+
+    .bubble-select {
+      font-family: var(--font-family);
+      font-size: 14px;
+      color: #999;
+      min-width: 180px;
+      height: 28px;
+      margin: 0;      
+      padding: 2px 8px;
+      border: 1px solid #aaa;
+      border-radius: 4px;
+      box-sizing: border-box;
+      cursor: pointer;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .service-nav .service-search {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: row;
+      justify-content: flex-start;
+      align-items: center;
+    }
+
+    .service-nav .service-search .bubble-searchbar {
+      min-width: 360px !important;
+    }
+
+    .select2-container .select2-selection--single {
+      font-size: 14px !important;
+    }
+
+    .select2-container--default .select2-results__option {
+      font-size: 14px !important;
+    }
+
+    @media (max-width: 767px){
+      .service-nav {
+        flex: 0 0 auto;
+        min-width: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 4px;
+      }
+      
+      .service-nav .service-config,
+      .service-nav .service-search {
+        flex: 1 0 auto;
+        max-width: none;
+        justify-content: space-between;
+      }
+      
+      .bubble-select {
+        flex: 1 0 auto;
+        min-width: auto;
+      }
+    }
+
+    @media (max-width: 1023px){
+      .service-nav .service-search .bubble-sector,
+      .service-nav .service-search .bubble-searchbar {
+        min-width: auto;
+      }
+
+      .service-nav .service-search .bubble-sector {
+        flex: 0 0 auto;
+      }
+
+      .service-nav .service-search .bubble-searchbar {
+        flex: 1 0 auto;
+      }
+    }
+
+    .service-nav .bubble-fullscreen,
+    .service-nav .bubble-pan {
+      width: 28px;
+      height: 28px;
+      margin: 0;
+      padding: 4px;
+      border: 1px solid #aaa;
+      border-radius: 4px;
+      box-sizing: border-box;
+      cursor: pointer;
+      background-color: #fff; 
+      color: var(--nav-color);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .service-nav .bubble-fullscreen:hover,
+    .service-nav .bubble-pan:hover {
+      background-color: var(--nav-color);
+      color: #fff;
+      transition: 0.3s;
+    }
+
+    .service-nav .bubble-pan.active {
+      background-color: var(--nav-color);
+      color: #fff;
+    }
+
+    .service-nav .bubble-pan.active:hover {
+      background-color: #fff;
+      color: var(--nav-color);
+    }
+
+    .service-footer {
+      padding-top: 8px;
+    }
+
+    .service-footer .notice {
+      font-family: var(--font-family);
+      font-size: 12px;
+      color: var(--default-color);
+    }
+
+    @media (max-width: 1023px){
+      .service-footer .notice {
+        font-size: 9px;
+      }
+    }
+
+    @media (max-width: 767px){
+      .service-footer {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      
+      .service-footer .notice {
+        width: 100%;
+      }
+    }
+
+    .service-app {
+      flex: 1 0 auto;
+      height: 75vh;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: space-between;
+      position: relative;
+    }
+
+    .service-app .service-layer-top {
+      flex: 1 0 auto;
+      display: flex;
+      flex-direction: row;
+      align-items: stretch;
+      justify-content: space-between;
+      gap: 2px;
+    }
+
+    .service-app .service-layer-bottom {
+      flex: 0 0 auto;
+      height: var(--slider-button-x);
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2px;
+    }
+
+    .plot {
+      flex: 1 0 auto;
+      cursor: default;
+    }
+
+    .slider-vertical {
+      flex: 0 0 auto;
+      width: var(--slider-button-x);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+
+    .slider-vertical .slider-y-range {
+      width: 1px;
+      background-color: grey;
+    }
+
+    .slider-vertical .y-slider-top,
+    .slider-vertical .y-slider-bottom {
+      position: absolute;
+      width: var(--slider-button-x);
+      height: var(--slider-button-y);
+      background-color: var(--nav-color);
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .slider-vertical .y-slider-top {
+      top: 0;
+    }
+
+    .y-ranger {
+      position: absolute;
+      width: calc(100% - var(--slider-button-x));
+      height: 1px;
+      border-top: 1px dashed var(--nav-color);
+      z-index: 1000;
+    }
+
+    .x-ranger {
+      position: absolute;
+      width: 1px;
+      height: calc(100% - var(--slider-button-x));
+      border-right: 1px dashed var(--nav-color);
+      z-index: 1000;
+    }
+
+    .dummy {
+      flex: 0 0 auto;
+      width: calc(var(--slider-button-x) + 20px);
+    }
+
+    .slider-horizontal {
+      flex: 1 0 auto;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      position: relative;
+    }
+
+    .slider-horizontal .slider-x-range {
+      flex: 1 0 auto;
+      height: 1px;
+      width: 100%;
+      background-color: grey;
+    }
+
+    .slider-horizontal .x-slider-left,
+    .slider-horizontal .x-slider-right {
+      position: absolute;
+      width: var(--slider-button-y);
+      height: var(--slider-button-x);
+      background-color: var(--nav-color);
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .slider-horizontal .x-slider-left {
+      left: 0;
+    }
+
+    .slider-horizontal .x-slider-right {
+      right: 0;
+    }
+
+    .js-plotly-plot .plotly .modebar-group {
+      padding-left: 0 !important;
+    }
+
+    .js-plotly-plot .plotly .modebar-group .modebar-btn > i {
+      opacity: 0.8;
+      font-weight: 700;
+    }
+
+    .to-stock {
+      cursor:pointer;
+    }
+
+  </style>
+
+  
+  <!-- Data -->
+  <script type="text/javascript">
+    const SERVICE = "bubble";
+    const srcIndicatorOpt = {"volume": {"label": "\uac70\ub798\ub7c9", "unit": "", "mean": 1250.0, "digit": 0, "text": false, "dtype": "int"}, "returnOn1Day": {"label": "1\uc77c \uc218\uc775\ub960", "unit": "%", "mean": -1.3, "digit": 2, "text": false, "dtype": "float"}, "returnOn1Week": {"label": "1\uc8fc \uc218\uc775\ub960", "unit": "%", "mean": -1.2, "digit": 2, "text": false, "dtype": "float"}, "returnOn1Month": {"label": "1\uac1c\uc6d4 \uc218\uc775\ub960", "unit": "%", "mean": -1.1, "digit": 2, "text": false, "dtype": "float"}, "returnOn3Months": {"label": "3\uac1c\uc6d4 \uc218\uc775\ub960", "unit": "%", "mean": -1.0, "digit": 2, "text": false, "dtype": "float"}, "returnOn6Months": {"label": "6\uac1c\uc6d4 \uc218\uc775\ub960", "unit": "%", "mean": -0.9, "digit": 2, "text": false, "dtype": "float"}, "returnOn1Year": {"label": "1\ub144 \uc218\uc775\ub960", "unit": "%", "mean": -0.8, "digit": 2, "text": false, "dtype": "float"}, "fiftyTwoWeekHighPct": {"label": "52\uc8fc \ucd5c\uace0\uac00 \ub300\ube44", "unit": "%", "mean": -0.7, "digit": 2, "text": false, "dtype": "float"}, "fiftyTwoWeekLowPct": {"label": "52\uc8fc \ucd5c\uc800\uac00 \ub300\ube44", "unit": "%", "mean": -0.6, "digit": 2, "text": false, "dtype": "float"}, "targetPricePct": {"label": "\ubaa9\ud45c\uac00\ub300\ube44", "unit": "%", "mean": -0.5, "digit": 2, "text": false, "dtype": "float"}, "foreignRate": {"label": "\uc678\uad6d\uc778 \ubcf4\uc720\ube44\uc728", "unit": "%", "mean": 23.1, "digit": 2, "text": false, "dtype": "float"}, "beta": {"label": "\ubca0\ud0c0", "unit": "", "mean": 1.05, "digit": 3, "text": false, "dtype": "float"}, "yoyRevenue": {"label": "\ub9e4\ucd9c(\uc804\ub144 \ub3d9\uae30 \ub300\ube44)", "unit": "%", "mean": 5.2, "digit": 2, "text": true, "dtype": "float"}, "yoyProfit": {"label": "\uc601\uc5c5\uc774\uc775(\uc804\ub144 \ub3d9\uae30 \ub300\ube44)", "unit": "%", "mean": 12.3, "digit": 2, "text": true, "dtype": "float"}, "yoyEps": {"label": "EPS(\uc804\ub144 \ub3d9\uae30 \ub300\ube44)", "unit": "%", "mean": 0.0, "digit": 2, "text": true, "dtype": "float"}, "trailingPs": {"label": "PSR(4\ubd84\uae30 \ud569\uc0b0)", "unit": "", "mean": 0.1, "digit": 2, "text": false, "dtype": "float"}, "trailingPe": {"label": "PER(4\ubd84\uae30 \ud569\uc0b0)", "unit": "", "mean": 11.2, "digit": 2, "text": false, "dtype": "float"}, "trailingProfitRate": {"label": "\uc601\uc5c5\uc774\uc775\ub960(4\ubd84\uae30 \ud569\uc0b0)", "unit": "%", "mean": 0.3, "digit": 2, "text": false, "dtype": "float"}, "estimatedRevenueGrowth": {"label": "\ub9e4\ucd9c\uc131\uc7a5\ub960(\ucd94\uc815)", "unit": "%", "mean": 0.4, "digit": 2, "text": false, "dtype": "float"}, "estimatedProfitRate": {"label": "\uc601\uc5c5\uc774\uc775\ub960(\ucd94\uc815)", "unit": "%", "mean": 0.5, "digit": 2, "text": false, "dtype": "float"}, "estimatedProfitGrowth": {"label": "\uc601\uc5c5\uc774\uc775\uc131\uc7a5\ub960(\ucd94\uc815)", "unit": "%", "mean": 0.6, "digit": 2, "text": false, "dtype": "float"}, "estimatedEpsGrowth": {"label": "EPS\uc131\uc7a5\ub960(\ucd94\uc815)", "unit": "%", "mean": 0.7, "digit": 2, "text": false, "dtype": "float"}, "forwardPe": {"label": "PER(12\uac1c\uc6d4\uc120\ud589)", "unit": "", "mean": 11.2, "digit": 2, "text": false, "dtype": "float"}};
+    const srcTickers = {"990001":{"name":"\ud569\uc131\uac00\ub098","sectorCode":"G25","sectorName":"\uc0b0\uc5c5\uc7ac","industryCode":"WI620","industryName":"\ubc18\ub3c4\uccb4","volume":1000,"returnOn1Day":-3.0,"returnOn1Week":-2.9,"returnOn1Month":-2.8,"returnOn3Months":-2.7,"returnOn6Months":-2.6,"returnOn1Year":-2.5,"fiftyTwoWeekHighPct":-2.4,"fiftyTwoWeekLowPct":-2.3,"foreignRate":20.0,"trailingProfitRate":-1.4,"trailingPs":-1.6,"trailingPe":9.0,"yoyRevenue":4.5,"yoyProfit":11.0,"yoyEps":-1.7,"targetPricePct":-2.2,"estimatedRevenueGrowth":-1.3,"estimatedProfitRate":-1.2,"estimatedProfitGrowth":-1.1,"estimatedEpsGrowth":-1.0,"forwardPe":9.0,"beta":1.0,"size":100.0,"meta":"\ud569\uc131\uac00\ub098(990001)<br>\uc2dc\uac00\ucd1d\uc561: 1200\uc5b5\uc6d0<br>\uc885\uac00: 12,000\uc6d0","color":"#C36638","yoyRevenue_Scaled":-1.0,"yoyProfit_Scaled":-1.0,"yoyEps_Scaled":-1.0},"990003":{"name":"\ud569\uc131\ub9c8\ubc14","sectorCode":"G10","sectorName":"\uc18c\uc7ac","industryCode":"WI110","industryName":"\ud654\ud559","volume":1500,"returnOn1Day":0.4,"returnOn1Week":0.5,"returnOn1Month":0.6,"returnOn3Months":0.7,"returnOn6Months":0.8,"returnOn1Year":0.9,"fiftyTwoWeekHighPct":1.0,"fiftyTwoWeekLowPct":1.1,"foreignRate":26.2,"trailingProfitRate":2.0,"trailingPs":1.8,"trailingPe":13.4,"yoyRevenue":5.9,"yoyProfit":13.6,"yoyEps":1.7,"targetPricePct":1.2,"estimatedRevenueGrowth":2.1,"estimatedProfitRate":2.2,"estimatedProfitGrowth":2.3,"estimatedEpsGrowth":2.4,"forwardPe":13.4,"beta":1.1,"size":0.0,"meta":"\ud569\uc131\ub9c8\ubc14(990003)<br>\uc2dc\uac00\ucd1d\uc561: 880\uc5b5\uc6d0<br>\uc885\uac00: 8,800\uc6d0","color":"#5CA89B","yoyRevenue_Scaled":1.0,"yoyProfit_Scaled":1.0,"yoyEps_Scaled":1.0}};
+    const srcSectors = {"ALL":{"sectorName":"\uc804\uccb4","color":"#4169E1"},"G25":{"sectorName":"\uc0b0\uc5c5\uc7ac","color":"#C36638"},"G10":{"sectorName":"\uc18c\uc7ac","color":"#5CA89B"}};
+    const srcTradingDate = "2026/12/11 15:30";
+  </script>
+
+<meta name="robots" content="noindex,nofollow"></head>
+
+<body><div id="qa-render-banner" style="all:initial;display:block;padding:8px 12px;font:14px/1.4 sans-serif;background:#fff3cd;color:#664d03;border-bottom:1px solid #ffe69c">QA 렌더 · 합성 데이터 · 스타일/스크립트 제외 (격리 배포 검증용)</div>
+  <header id="header" class="header">
+    <div class="container container-header">
+      <a href="/labwons-publish-qa/system/" class="logo d-flex align-items-center me-auto">
+        </a>
+      <nav id="navmenu" class="navmenu">
+        <ul>
+          <li><a href="/labwons-publish-qa/system/">시장 지도</a></li>
+          <li><a href="/labwons-publish-qa/system/bubble/">종목 분포</a></li>
+        </ul>
+        <i class="mobile-nav-toggle bi bi-list"></i>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="section">
+      <div class="container container-leaderboard">
+        <div class="ad ad-leaderboard">
+          <div class="ad-in-leaderboard">
+            </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container container-service">
+        <div class="ad ad-responsive">
+          <div class="ad-in-skyscraper">
+            
+            </div>
+          <div class="ad-in-display-mobile">
+            
+            </div>
+        </div>
+        <div class="content-main">
+          
+          <!-- MARKET BUBBLE -->
+          <div class="service-nav">
+            <div class="service-config">
+              <div class="opt-x">
+                <span class="axis-name">X</span>
+                <select name="opt-x" class="bubble-select bubble-x"></select>
+              </div>
+              <div class="opt-y">
+                <span class="axis-name">Y</span>
+                <select name="opt-y" class="bubble-select bubble-y"></select>
+              </div>              
+            </div>
+            <div class="service-search">
+              <select class="bubble-select bubble-sector"></select>
+              <select class="bubble-select bubble-searchbar"></select>
+            </div>
+          </div>
+          
+          <div class="service-app">
+
+            <div class="service-layer-top">
+              <div class="slider-vertical">
+                <div class="slider-y-range"></div>
+                <span class="y-slider-top"></span>
+                <span class="y-slider-bottom"></span>
+              </div>
+              <div class="plot" id="plotly"></div>
+            </div>
+
+            <div class="service-layer-bottom">
+              <div class="dummy"></div>
+              <div class="slider-horizontal">
+                <div class="slider-x-range"></div>
+                <span class="x-slider-left"></span>
+                <span class="x-slider-right"></span>
+              </div>
+            </div>
+
+          </div>
+  
+          <div class="service-footer">
+            <div class="notice">모든 투자의 책임은 당사자에게 있습니다. 
+본 자료는 법적 효력이 없으며 열람 시점에 따라 정보가 상이할 수 있습니다.                 
+*표시는 코스닥 종목입니다. 시총 중위값 이상 종목으로 구성되었습니다.</div>
+          </div>
+          <!-- END MARKET BUBBLE -->
+
+        </div>
+      </div>
+    </section>
+    
+    <section class="section section-flow">
+      <div class="container container-service margin-bottom-60px">
+        <div class="ad ad-content">
+          <div class="ad-in-display">
+            
+            </div>
+        </div>
+      </div>
+    </section>
+
+    
+
+    <section class="section section-flow">
+      <div class="container container-service margin-bottom-60px">
+        <div class="ad ad-content">
+          <div class="ad-in-display">
+            
+            </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-flow">
+
+      <div class="container container-title">
+        <h2 class="main-title">SERVICE</h2>
+        <p class="sub-title">다른 기능들도 확인해보세요!</p>
+      </div>
+
+      <div class="container container-content gap-24px">
+        
+        <div class="content-service color-cyan">
+          <i class="bi bi-columns-gap"></i>
+          <h3>시장 지도</h3>
+          <p>코스피200과 코스닥150 종목을 섹터/업종 별 시가총액과 투자지표를 각각 크기와 색깔로 표시하였습니다. 시장을 <strong>직관적</strong>으로 이해할 수 있습니다.</p>
+          <a href="/labwons-publish-qa/system/" class="goto-service"><span>바로가기</span><i class="bi bi-arrow-right"></i></a>
+        </div>
+
+        <div class="content-service color-orange">
+          <i class="bi bi-pin-map"></i>
+          <h3>종목 분포</h3>
+          <p>코스피와 코스닥 시가총액 중위값 이상의 약 1,300여개 종목을 2차원 산포도로 표시하였습니다. <strong>종목 발굴</strong>에 유용하게 사용할 수 있습니다.</p>
+          <a href="/labwons-publish-qa/system/bubble/" class="goto-service"><span>바로가기</span><i class="bi bi-arrow-right"></i></a>
+        </div>
+        
+        <div class="content-service color-teal">
+          <i class="bi bi-graph-up"></i>
+          <h3>경제 지표</h3>
+          <p>한국은행과 기타 경제 기관에서 제공하는 거시 경제 지표를 비교하며 볼 수 있습니다. 경제 흐름을 보며 <strong>리스크 관리</strong>를 할 수 있습니다.</p>
+          <span><span>바로가기</span><i class="bi bi-arrow-right"></i></span>
+        </div>
+
+  <!-- <div class="content-service color-navy">
+          <i class="bi bi-list-check"></i>
+          <h3>포트폴리오</h3>
+          <p>서비스 준비 중입니다.</p>
+          <a href="#" class="goto-service"><span>바로가기</span><i class="bi bi-arrow-right"></i></a>
+        </div> -->
+
+      </div>
+    
+    </section>
+
+    <section class="section section-flow">
+
+      <div class="container container-title">
+        <h2 class="main-title">F.A.Q</h2>
+        <p class="sub-title">자주 묻는 질문</p>
+      </div>
+
+      <div class="container container-faq">
+        <div class="content-faq">
+          
+          
+          <div class="faq-item">
+            <div class="faq-q">
+              <h3>실시간 업데이트는 안 되나요?</h3>
+              <i class="faq-toggle bi bi-chevron-right"></i>
+            </div>            
+            <div class="faq-a">
+              <p>실시간 업데이트는 제공되지 않습니다.<i class="bi bi-emoji-frown-fill"></i> 마지막 거래일 기준 데이터로 구성하였습니다.</p>
+            </div>
+          </div>
+          
+          
+          <div class="faq-item">
+            <div class="faq-q">
+              <h3>제가 찾는 종목이 없어요.</h3>
+              <i class="faq-toggle bi bi-chevron-right"></i>
+            </div>            
+            <div class="faq-a">
+              <p>가독성을 위해 코스피와 코스닥 시가총액 중위값 보다 큰 약 1,300여개의 종목으로 구성하였습니다.</p>
+            </div>
+          </div>
+          
+          
+          <div class="faq-item">
+            <div class="faq-q">
+              <h3>언제 업데이트 되나요?</h3>
+              <i class="faq-toggle bi bi-chevron-right"></i>
+            </div>            
+            <div class="faq-a">
+              <p>정규장 시간 마감(15:30) 이후 15분~30분 내로 업데이트 됩니다. 휴장일에는 마지막 개장일 데이터가 유지됩니다.</p>
+            </div>
+          </div>
+          
+          
+          
+          
+          
+        </div>
+
+        <div class="content-faq">
+          
+          
+          
+          
+          <div class="faq-item">
+            <div class="faq-q">
+              <h3>자료 출처가 어디인가요?</h3>
+              <i class="faq-toggle bi bi-chevron-right"></i>
+            </div>            
+            <div class="faq-a">
+              <p>섹터/업종 분류는 GICS 산업 분류 및 WISE INDEX를 참고하여 재구성하였습니다. 수익률은 한국거래소(KRX) 데이터를 참고하였으며 기타 지표는 네이버 및 에프앤가이드를 참고하였습니다.</p>
+            </div>
+          </div>
+          
+          
+          <div class="faq-item">
+            <div class="faq-q">
+              <h3>NXT 거래소 정보는 반영 안 되나요?</h3>
+              <i class="faq-toggle bi bi-chevron-right"></i>
+            </div>            
+            <div class="faq-a">
+              <p>NXT 거래소의 가격 정보는 반영되지 않으며 한국거래소(KRX) 기준 가격만 반영됩니다.</p>
+            </div>
+          </div>
+          
+          
+          <div class="faq-item">
+            <div class="faq-q">
+              <h3>정보 수정이 필요해요.</h3>
+              <i class="faq-toggle bi bi-chevron-right"></i>
+            </div>            
+            <div class="faq-a">
+              <p>고장 신고, 정보 정정 및 기타 문의는 snob.labwons@gmail.com 으로 연락주세요!<i class="bi bi-emoji-smile-fill"></i></p>
+            </div>
+          </div>
+          
+          
+
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="footer" class="footer">
+    <div class="footer-basis container" style="background: white none no-repeat right top;">
+      <div class="footer-container">
+        <div class="footer-info">
+          <a href="/labwons-publish-qa/system/" class="logo">
+            </a>
+          <p>본 홈페이지는 <b>개인 블로그</b>이며 여기서 취득한 어떤 정보도 법적인 효력을 갖지 못합니다. 모든 투자의 책임은 당사자에게 있습니다. 참고한 정보의 출처는 신뢰할 만하나, 열람 시점이나 제공처의 사정 따라 정보의 정확성이 달라질 수 있습니다.</p>
+        </div>
+
+        <div class="footer-links">
+          <div class="footer-link">
+            <h4>주요 정보 출처</h4>
+            <ul>
+              <li><i class="bi bi-chevron-right"></i> <span>한국거래소</span></li>
+              <li><i class="bi bi-chevron-right"></i> <span>전자공시시스템</span></li>
+              <li><i class="bi bi-chevron-right"></i> <span>네이버증권</span></li>
+              <li><i class="bi bi-chevron-right"></i> <span>에프앤가이드</span></li>
+              <li><i class="bi bi-chevron-right"></i> <span>연합인포맥스</span></li>
+            </ul>
+          </div>
+
+          <div class="footer-link">
+            <h4>서비스 바로가기</h4>
+            <ul>
+            </ul>
+          </div>
+        </div>
+
+        <div class="footer-contact">
+          <h4>연락처</h4>
+          <p><strong><i class="bi bi-envelope-fill"></i></strong> snob.labwons@gmail.com </p>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <div class="copyright">
+        &copy; Copyright LAB<strong>￦</strong>ONS. All Rights Reserved
+      </div>
+      <div class="credits">Designed By. LAB￦ONS</div>
+    </div>
+  </footer>
+
+  <a href="#" id="scroll-top" class="scroll-top"><i class="bi bi-arrow-up-short"></i></a>
+
+</body>
+<!-- Google Tag Manager (noscript) -->
+<!-- End Google Tag Manager (noscript) -->
+</html>
