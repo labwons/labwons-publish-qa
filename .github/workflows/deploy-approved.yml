@@ -2,8 +2,38 @@
 # │ DATE             | AUTHOR | 수정내용
 # │ 2026-12-15 08:35 | 가희   | 신규 제안 — ADR-0007 승인 산출물 배포(검증→단일 커밋→Pages→영수증)
 # │ 2026-12-15 13:31 | 아영   | QA 수동 실행·안전 추출·배포 대조
+# │ 2026-12-16 18:30 | 가희   | ISS-0020 단일 QA — track(system/service) 경로·전체 트리 보존·공유 락 확인·롤백 인계 YAML
+# │ 2026-12-17 09:30 | 가희   | 최종 결함 보완 — 부모 실행 ID·공유 락 소유자 결속 전달, 롤백 전 과정 공유 락 획득·승계
+# │ 2026-12-17 10:05 | 가희   | 최종 병합 전 제한 보완 — 공개 QA Pages 서비스 자산 차단(public scope·rights_confirmed), 상태별 check_site
 # └─────────────────────────────────────────────────────
-name: QA approved bundle
+# 대상: labwons/labwons-publish-qa · 교체 경로 `.github/workflows/deploy-approved.yml`
+# 인계용(미푸시). 기존 v4 파일을 수정하지 않고 이 파일과 diff 를 채연 실장이 검토·등록한다.
+#
+# 핵심 계약 (kernel `manager.single_qa` 와 동일)
+#   - 트랙 입력은 system | service 뿐이다. 키·포인터·영수증 공간은 `qa/{track}/...` 로 분리한다.
+#   - 서비스 전환은 시스템 트랙이 `/system/` 으로 먼저 이동한 뒤에만 허용한다.
+#   - `base_commit` 을 정확히 체크아웃하고 push 직전 origin/main 이 같은지 확인한다(비선형·경합 거부).
+#   - `scripts/apply_track_bundle.py` 가 번들 구성원·지문·경로 소유권을 검사하고 전체 docs 트리를
+#     합성한다. 상대 트랙(`system/` ↔ 루트)과 `robots.txt` 는 바이트까지 보존되며, 덮어쓰기·삭제를
+#     시도하면 실패한다. `--lock-lease`·`--parent-run-id` 로 부모 실행 ID·공유 락 임대를 결속 검증한다.
+#   - 공개 접근 주의: `labwons/labwons-publish-qa` GitHub Pages 는 누구나 접근 가능한 공개 사이트다.
+#     권리 미확인 서비스 자산(`rights_complete=false`, `live_deploy_allowed=false`)을 공개 Pages 로
+#     내보내는 `service_switch`/`service_update`/`service_rollback` 은 `--deploy-scope public` 으로
+#     차단한다(최초 `service_rollback` 대상이 system_mounted 인 경우만 허용). 권리 확인 전까지 공개
+#     Pages 에서는 격리 기술 검증 대상인 `system` 트랙만 전환한다.
+#   - 공유 실행 잠금 `locks/isolated-eod.lock` 은 prepare(Phase A)가 잡고 promote(Phase B)가 해제한다.
+#     W3 는 읽기 전용 자격으로 임대 문서(소유자·UUID·세대·트랙·build_id·만료)를 확인하고
+#     `_approved/lock-lease.json` 으로 apply_track_bundle.py 에 전달한다.
+#   - 롤백(`*_rollback`)은 W3 가 **조건부 쓰기(If-None-Match/If-Match)로 공유 락을 직접 획득**하고
+#     커밋·Pages 배포·증빙 전 과정 동안 소유한다. Pages 는 그 임대 소유자·UUID·세대를 확인하고,
+#     성공 시 W3 증빙(`lock`)으로 커널 rollback 잡에 임대를 승계해 커널이 포인터·영수증 승격 후
+#     소유자 조건으로 해제한다. W3 실패 시에는 실패 스텝이 같은 조건부 삭제로 회수한다.
+#   - `concurrency: labwons-approved-deploy` 는 두 트랙·롤백·기존 v4 가 함께 쓰는 직렬화 그룹이다
+#     (취소 없음). Pages 배포 워크플로는 자체 `qa-pages` 그룹을 유지해 교착을 피한다.
+#   - 롤백(`service_rollback`, `system_rollback`)은 `rollback_target_commit` 의 docs 를 되돌린다.
+#     후속 커밋이 있으면(base_commit != origin/main) 덮어쓰지 않고 중단한다.
+name: QA approved bundle (track)
+
 on:
   workflow_dispatch:
     inputs:
@@ -14,18 +44,43 @@ on:
       synthetic:
         type: boolean
         default: false
-        description: Confirm synthetic QA inputs
+        description: Confirm synthetic QA inputs only
+      track:
+        type: choice
+        options: [service, system]
+        default: service
+        description: "QA track — service(/) or system(/system/)"
+      transition:
+        type: choice
+        options: [system_mount, system_update, service_switch, service_update, service_rollback, system_rollback]
+        default: service_update
+        description: "Allowed transition for the current docs tree"
       build_id:
-        description: "승인 build_id (예: 20261215-153500-abcd)"
-        required: false
+        description: "승인 build_id (예: 20261216-190000-ui20)"
+        required: true
       set_sha256:
         description: "산출물 세트 지문 (sha256:…)"
         required: false
       trading_date:
         description: "거래일 (YYYYMMDD)"
-        required: false
+        required: true
       bundle_key:
-        description: "R2 번들 키 (artifacts/{build_id}/bundle.tar.zst)"
+        description: "R2 번들 키 (qa/{track}/artifacts/{build_id}/bundle.tar.zst)"
+        required: false
+      base_commit:
+        description: "변경 전 QA main 커밋 SHA (정확 체크아웃·경합 기준)"
+        required: true
+      rollback_target_commit:
+        description: "롤백 전용 — 되돌아갈 이전 승인 커밋 SHA"
+        required: false
+      lock_owner:
+        description: "공유 실행 잠금 소유자 (Phase A 와 동일 · 비롤백 필수)"
+        required: false
+      lock_uuid:
+        description: "공유 실행 잠금 UUID (비롤백 필수)"
+        required: false
+      lock_generation:
+        description: "공유 실행 잠금 세대 번호 (비롤백 필수)"
         required: false
 
 permissions:
@@ -33,7 +88,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: labwons-approved-deploy
+  group: labwons-approved-deploy      # service/system/rollback/v4 공통 — 동시 실행 금지
   cancel-in-progress: false
 
 jobs:
@@ -53,6 +108,7 @@ jobs:
         run: |
           echo "QA presence account=$ACCOUNT bucket=$BUCKET key=$KEY_ID secret=$READ_SECRET other_pair=$OTHER_QA_PAIR"
           test "$ACCOUNT:$BUCKET:$KEY_ID:$READ_SECRET" = true:true:true:true
+
   deploy:
     needs: configuration
     if: inputs.synthetic && !inputs.preflight && github.repository == 'labwons/labwons-publish-qa' && github.ref == 'refs/heads/main'
@@ -60,16 +116,23 @@ jobs:
     timeout-minutes: 30
     environment: qa-deploy
     env:
+      TRACK: ${{ inputs.track }}
+      TRANSITION: ${{ inputs.transition }}
       BUILD_ID: ${{ inputs.build_id }}
       SET_SHA256: ${{ inputs.set_sha256 }}
       TRADING_DATE: ${{ inputs.trading_date }}
       BUNDLE_KEY: ${{ inputs.bundle_key }}
+      BASE_COMMIT: ${{ inputs.base_commit }}
+      ROLLBACK_TARGET_COMMIT: ${{ inputs.rollback_target_commit }}
+      LOCK_OWNER: ${{ inputs.lock_owner }}
+      LOCK_UUID: ${{ inputs.lock_uuid }}
+      LOCK_GENERATION: ${{ inputs.lock_generation }}
       DEADLINE_SECONDS: "900"
     steps:
-      - name: Checkout
+      - name: Checkout exact base commit
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.base_commit }}
           fetch-depth: 0
           persist-credentials: true
 
@@ -79,26 +142,123 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: python -m pip install --quiet boto3
+        run: python -m pip install --quiet boto3 zstandard
 
-      - name: Validate dispatch inputs
+      - name: Validate dispatch inputs and transition
         run: |
           python - <<'PY'
-          import os, re, sys
-          build_id, digest = os.environ["BUILD_ID"], os.environ["SET_SHA256"]
-          day, key = os.environ["TRADING_DATE"], os.environ["BUNDLE_KEY"]
-          if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-z]{4}", build_id or ""):
-              sys.exit(f"invalid build_id: {build_id!r}")
-          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""):
-              sys.exit("invalid set_sha256")
+          import os, re, subprocess, sys
+          track, transition = os.environ["TRACK"], os.environ["TRANSITION"]
+          build, digest = os.environ["BUILD_ID"], os.environ.get("SET_SHA256", "")
+          day = os.environ["TRADING_DATE"]
+          base = os.environ["BASE_COMMIT"]
+          if track not in ("service", "system"):
+              sys.exit("invalid track")
+          allowed = ({"system_mount", "system_update", "system_rollback"} if track == "system"
+                     else {"service_switch", "service_update", "service_rollback"})
+          if transition not in allowed:
+              sys.exit(f"transition {transition} is not allowed for track {track}")
+          if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,63}", build or ""):
+              sys.exit("invalid build_id")
           if not re.fullmatch(r"\d{8}", day or ""):
               sys.exit("invalid trading_date")
-          if key != f"artifacts/{build_id}/bundle.tar.zst":
-              sys.exit("bundle_key is outside the approved build prefix")
-          print(f"dispatch OK build={build_id} set={digest[:19]}… trading_date={day}")
+          if not re.fullmatch(r"[0-9a-f]{40}", base or ""):
+              sys.exit("invalid base_commit")
+          head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          if head != base:
+              sys.exit("checkout HEAD is not base_commit")
+          rollback = transition.endswith("_rollback")
+          if rollback:
+              target = os.environ.get("ROLLBACK_TARGET_COMMIT", "")
+              if not re.fullmatch(r"[0-9a-f]{40}", target or ""):
+                  sys.exit("rollback requires rollback_target_commit")
+          else:
+              if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,63}", os.environ.get("LOCK_OWNER") or ""):
+                  sys.exit("invalid lock_owner")
+              if not re.fullmatch(r"[0-9a-f]{32}", os.environ.get("LOCK_UUID") or ""):
+                  sys.exit("invalid lock_uuid")
+              if not re.fullmatch(r"[1-9][0-9]*", os.environ.get("LOCK_GENERATION") or ""):
+                  sys.exit("invalid lock_generation")
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""):
+                  sys.exit("invalid set_sha256")
+              expected = f"qa/{track}/artifacts/{build}/bundle.tar.zst"
+              if os.environ.get("BUNDLE_KEY") != expected:
+                  sys.exit(f"bundle_key must be {expected}")
+          print(f"dispatch OK track={track} transition={transition} build={build} base={base[:12]}")
           PY
 
-      - name: Download bundle read-only
+      - name: Acquire rollback shared run lock (conditional write)
+        if: ${{ endsWith(inputs.transition, '_rollback') }}
+        id: rollback_lock
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_QA_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_QA_SECRET_ACCESS_KEY }}
+          PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
+        run: |
+          python - <<'PY'
+          import datetime, json, os, pathlib, sys, uuid
+          import boto3
+          from botocore.config import Config
+          from botocore.exceptions import ClientError
+          bucket = os.environ["R2_BUCKET"]
+          if bucket != "labwons-database-qa" or bucket == os.environ.get("PROD_BUCKET"):
+              sys.exit("isolated QA bucket required")
+          client = boto3.client("s3",
+              endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+              aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+              config=Config(signature_version="s3v4", retries={"max_attempts": 2}))
+          key = "locks/isolated-eod.lock"
+          now = datetime.datetime.now(datetime.timezone.utc)
+          owner = f"w3-rollback:{os.environ['TRACK']}:{os.environ['GITHUB_RUN_ID']}"
+          token = uuid.uuid4().hex
+          base = {"version": 2, "owner": owner, "uuid": token, "track": os.environ["TRACK"],
+                  "build_id": os.environ["BUILD_ID"], "base_sha": os.environ["BASE_COMMIT"],
+                  "run_id": f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}",
+                  "expires_at": (now + datetime.timedelta(minutes=120)).isoformat(timespec="seconds")}
+          try:
+              response = client.get_object(Bucket=bucket, Key=key)
+              existing = json.loads(response["Body"].read())
+              etag = response.get("ETag")
+          except ClientError as error:
+              code = error.response.get("Error", {}).get("Code", "")
+              if code not in ("NoSuchKey", "404"):
+                  raise
+              existing, etag = None, None
+          if existing is not None:
+              try:
+                  expires = datetime.datetime.fromisoformat(str(existing.get("expires_at")).replace("Z", "+00:00"))
+              except ValueError:
+                  sys.exit("existing shared lock is unreadable")
+              if expires.tzinfo is None:
+                  expires = expires.replace(tzinfo=datetime.timezone.utc)
+              if expires > now:
+                  sys.exit(f"another QA run holds the shared lock (owner={existing.get('owner')})")
+              base["generation"] = int(existing.get("generation") or 1) + 1
+              base["reclaimed_from"] = {"owner": existing.get("owner"), "uuid": existing.get("uuid")}
+              condition = {"IfMatch": etag} if etag else {}
+          else:
+              base["generation"] = 1
+              condition = {"IfNoneMatch": "*"}
+          body = json.dumps(base, ensure_ascii=False).encode("utf-8")
+          try:
+              client.put_object(Bucket=bucket, Key=key, Body=body,
+                                ContentType="application/json", **condition)
+          except ClientError as error:
+              sys.exit("shared lock conditional write failed: " + type(error).__name__)
+          lease = {**base, "key": key}
+          pathlib.Path("_approved").mkdir(exist_ok=True)
+          pathlib.Path("_approved/lock-lease.json").write_text(
+              json.dumps(lease, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"owner={owner}\nuuid={token}\ngeneration={base['generation']}\n")
+          print(f"rollback shared lock acquired owner={owner} generation={base['generation']}")
+          PY
+
+      - name: Check shared run lock lease (read-only)
+        if: ${{ !endsWith(inputs.transition, '_rollback') }}
         env:
           R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
           R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
@@ -107,62 +267,112 @@ jobs:
           PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
         run: |
           python - <<'PY'
-          import json, os, pathlib
-          import re, boto3
-          qa = os.environ["R2_BUCKET"]
-          if not re.fullmatch(r"[a-z0-9][a-z0-9-]*-(qa|test)", qa) or qa in ("labwons-data", os.environ["PROD_BUCKET"]):
-              raise SystemExit("isolated QA bucket required")
-          if not re.fullmatch(r"[a-f0-9]{32}", os.environ["R2_ACCOUNT_ID"], re.I):
-              raise SystemExit("invalid account")
-          if not os.environ["R2_ACCESS_KEY_ID"] or not os.environ["R2_SECRET_ACCESS_KEY"]:
-              raise SystemExit("missing QA read credentials")
+          import datetime, json, os, re, sys
+          import pathlib
+          import boto3
           from botocore.config import Config
+          bucket = os.environ["R2_BUCKET"]
+          if bucket != "labwons-database-qa" or bucket == os.environ.get("PROD_BUCKET"):
+              sys.exit("isolated QA bucket required")
+          client = boto3.client("s3",
+              endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+              aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+              config=Config(signature_version="s3v4", retries={"max_attempts": 2}))
+          try:
+              body = client.get_object(Bucket=bucket, Key="locks/isolated-eod.lock")["Body"].read()
+          except Exception as error:
+              sys.exit(f"shared lock unavailable: {type(error).__name__}")
+          lock = json.loads(body)
+          checks = {
+              "owner": lock.get("owner") == os.environ["LOCK_OWNER"],
+              "uuid": lock.get("uuid") == os.environ["LOCK_UUID"],
+              "generation": int(lock.get("generation") or 0) == int(os.environ["LOCK_GENERATION"]),
+              "track": lock.get("track") == os.environ["TRACK"],
+              "build_id": lock.get("build_id") == os.environ["BUILD_ID"],
+          }
+          try:
+              expires = datetime.datetime.fromisoformat(str(lock.get("expires_at")))
+              if expires.tzinfo is None:
+                  expires = expires.replace(tzinfo=datetime.timezone.utc)
+              checks["not_expired"] = expires > datetime.datetime.now(datetime.timezone.utc)
+          except ValueError:
+              checks["not_expired"] = False
+          if not all(checks.values()):
+              sys.exit("shared lock lease mismatch: " + ", ".join(k for k, v in checks.items() if not v))
+          pathlib.Path("_approved").mkdir(exist_ok=True)
+          pathlib.Path("_approved/lock-lease.json").write_text(
+              json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print("shared lock lease OK owner=%s generation=%s" % (lock.get("owner"), lock.get("generation")))
+          PY
+
+      - name: Download approved track bundle read-only
+        if: ${{ !endsWith(inputs.transition, '_rollback') }}
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY }}
+          PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, re
+          import boto3
+          from botocore.config import Config
+          bucket = os.environ["R2_BUCKET"]
+          if bucket != "labwons-database-qa" or bucket == os.environ.get("PROD_BUCKET"):
+              raise SystemExit("isolated QA bucket required")
           client = boto3.client("s3",
               endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
               aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
               aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
               config=Config(signature_version="s3v4", retries={"max_attempts": 3}))
-          bucket, build = os.environ["R2_BUCKET"], os.environ["BUILD_ID"]
+          track, build = os.environ["TRACK"], os.environ["BUILD_ID"]
           work = pathlib.Path("_approved"); work.mkdir(exist_ok=True)
-          set_key = f"artifacts/{build}/set.json"
+          set_key = f"qa/{track}/artifacts/{build}/set.json"
           client.download_file(bucket, set_key, str(work / "set.json"))
           client.download_file(bucket, os.environ["BUNDLE_KEY"], str(work / "bundle.tar.zst"))
           document = json.loads((work / "set.json").read_text(encoding="utf-8"))
+          if document.get("contract_version") != 2 or document.get("track") != track:
+              raise SystemExit("set.json track/contract mismatch")
           if document.get("build_id") != build:
               raise SystemExit("set.json build_id mismatch")
           if document.get("set_sha256") != os.environ["SET_SHA256"]:
               raise SystemExit("set.json set_sha256 mismatch")
           if str(document.get("trading_date")).replace("-", "") != os.environ["TRADING_DATE"]:
               raise SystemExit("set.json trading_date mismatch")
-          print(f"downloaded {len(document.get('members', {}))} members")
+          if (document.get("bundle") or {}).get("key") != os.environ["BUNDLE_KEY"]:
+              raise SystemExit("set.json bundle key mismatch")
+          print(f"downloaded track={track} members={len(document.get('members', {}))}")
           PY
 
-      - name: Verify set checksum and extract
-        run: python scripts/verify_qa.py
-      - name: Apply approved set to docs (members only)
+      - name: Prepare rollback target tree
+        if: ${{ endsWith(inputs.transition, '_rollback') }}
         run: |
-          python - <<'PY'
-          import json, pathlib, shutil
-          work = pathlib.Path("_approved"); root = work / "extract"
-          document = json.loads((work / "set.json").read_text(encoding="utf-8"))
-          mapping = {"index.html": "docs/index.html", "bubble.html": "docs/bubble/index.html",
-                     "sitemap.xml": "docs/sitemap.xml", "feed.xml": "docs/feed.xml"}
-          old = {p.relative_to("docs").as_posix() for p in pathlib.Path("docs/stocks").glob("*/index.html")}
-          if old - set(document["members"]):
-              raise SystemExit("previous stock pages not covered by approved set")
-          for name in document["members"]:
-              if name in mapping:
-                  target = pathlib.Path(mapping[name])
-              elif name.startswith("stocks/"):
-                  target = pathlib.Path("docs") / name
-              else:
-                  continue  # marketmap.html 등 비배포 구성원
-              target.parent.mkdir(parents=True, exist_ok=True)
-              shutil.copyfile(root / name, target)
-              print(f"applied {name} → {target}")
-          PY
+          rm -rf _rollback_target && mkdir -p _rollback_target
+          git archive "$ROLLBACK_TARGET_COMMIT" docs | tar -x -C _rollback_target
 
-      - run: python scripts/check_site.py
+      - name: Verify and apply track bundle to docs
+        run: |
+          if [ "${TRANSITION}" = "service_rollback" ] || [ "${TRANSITION}" = "system_rollback" ]; then
+            python scripts/apply_track_bundle.py --docs docs --track "$TRACK" \
+              --transition "$TRANSITION" --rollback-target _rollback_target/docs \
+              --build-id "$BUILD_ID" --base-commit "$BASE_COMMIT" \
+              --parent-run-id "$GITHUB_RUN_ID" --lock-lease _approved/lock-lease.json \
+              --deploy-scope public
+          else
+            python scripts/apply_track_bundle.py --docs docs --set _approved/set.json \
+              --archive _approved/bundle.tar.zst --track "$TRACK" --transition "$TRANSITION" \
+              --build-id "$BUILD_ID" --base-commit "$BASE_COMMIT" \
+              --parent-run-id "$GITHUB_RUN_ID" --lock-lease _approved/lock-lease.json \
+              --deploy-scope public
+          fi
+
+      - name: Check site tree (both tracks, assets, robots, links)
+        env:
+          TRANSITION: ${{ inputs.transition }}
+        run: python scripts/check_site.py --transition "$TRANSITION"
+
       - name: Commit single approved change
         id: commit
         run: |
@@ -171,10 +381,14 @@ jobs:
           git add -- docs
           if git diff --cached --quiet; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
-            echo "NOOP — docs already match the approved set"
+            echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "NOOP — docs already match the approved track state"
             exit 0
           fi
-          git commit -m "[labwons.deploy] build=${BUILD_ID} set=${SET_SHA256:7:12} trading_date=${TRADING_DATE}"
+          git commit -m "[labwons.deploy] track=${TRACK} build=${BUILD_ID} set=${SET_SHA256:7:12} trading_date=${TRADING_DATE} transition=${TRANSITION}"
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$BASE_COMMIT" || {
+            echo "::error::main advanced during deployment — refusing non-linear overwrite"; exit 1; }
           git push origin HEAD:main
           echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -184,18 +398,138 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ steps.commit.outputs.commit }}
+          PARENT_RUN_ID: ${{ github.run_id }}
+          DISPATCH_LOCK_OWNER: ${{ endsWith(inputs.transition, '_rollback') && steps.rollback_lock.outputs.owner || inputs.lock_owner }}
+          DISPATCH_LOCK_UUID: ${{ endsWith(inputs.transition, '_rollback') && steps.rollback_lock.outputs.uuid || inputs.lock_uuid }}
+          DISPATCH_LOCK_GENERATION: ${{ endsWith(inputs.transition, '_rollback') && steps.rollback_lock.outputs.generation || inputs.lock_generation }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY/actions"
+          # 공개 QA Pages — 서비스 트랙 비롤백 전환은 `--deploy-scope public` 검증을 통과한 뒤에만
+          # 이 스텝에 도달한다. 서비스 상태 배포는 rights_confirmed=true 일 때만 deploy.yml 이 허용한다.
+          RIGHTS_CONFIRMED=false
+          if [ "$TRACK" = "service" ] && [ "$TRANSITION" != "service_rollback" ]; then
+            RIGHTS_CONFIRMED=true
+          fi
           id=$(gh api -X POST "$api/workflows/deploy.yml/dispatches" -f ref=main \
-            -f "inputs[expected_sha]=$COMMIT" -F return_run_details=true --jq .workflow_run_id)
+            -f "inputs[expected_sha]=$COMMIT" \
+            -f "inputs[parent_run_id]=$PARENT_RUN_ID" \
+            -f "inputs[lock_owner]=$DISPATCH_LOCK_OWNER" \
+            -f "inputs[lock_uuid]=$DISPATCH_LOCK_UUID" \
+            -f "inputs[lock_generation]=$DISPATCH_LOCK_GENERATION" \
+            -f "inputs[track]=$TRACK" -f "inputs[build_id]=$BUILD_ID" \
+            -f "inputs[transition]=$TRANSITION" \
+            -f "inputs[rights_confirmed]=$RIGHTS_CONFIRMED" \
+            -F return_run_details=true --jq .workflow_run_id)
           [[ "$id" =~ ^[0-9]+$ ]]
           timeout "$DEADLINE_SECONDS" gh run watch "$id" --interval 10 --exit-status
           gh api "$api/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$COMMIT" --argjson id "$id" '
             .repository.full_name == $repo and .id == $id and .head_sha == $sha and
             .path == ".github/workflows/deploy.yml" and .head_branch == "main" and
             .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"'
-          python scripts/check_site.py --http
-          jq -n --arg repo "$GITHUB_REPOSITORY" --arg commit "$COMMIT" --argjson run_id "$id" \
-            --arg build_id "$BUILD_ID" --arg set_sha256 "$SET_SHA256" --arg bundle_key "$BUNDLE_KEY" \
-            '{repo:$repo,commit:$commit,run_id:$run_id,build_id:$build_id,set_sha256:$set_sha256,bundle_key:$bundle_key,conclusion:"success",http_verified:true}' >> "$GITHUB_STEP_SUMMARY"
+          echo "pages_run_id=$id" >> "$GITHUB_ENV"
+          python scripts/check_site.py --http --transition "$TRANSITION"
+
+      - name: Write track deploy evidence
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSHED: ${{ steps.commit.outputs.pushed || 'false' }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+          EVIDENCE_LOCK_OWNER: ${{ endsWith(inputs.transition, '_rollback') && steps.rollback_lock.outputs.owner || inputs.lock_owner }}
+          EVIDENCE_LOCK_UUID: ${{ endsWith(inputs.transition, '_rollback') && steps.rollback_lock.outputs.uuid || inputs.lock_uuid }}
+          EVIDENCE_LOCK_GENERATION: ${{ endsWith(inputs.transition, '_rollback') && steps.rollback_lock.outputs.generation || inputs.lock_generation }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          commit = os.environ.get("COMMIT") or subprocess.check_output(
+              ["git", "rev-parse", "HEAD"], text=True).strip()
+          tree = subprocess.check_output(["git", "rev-parse", commit + "^{tree}"], text=True).strip()
+          pages_run = os.environ.get("pages_run_id") or ""
+          lock_owner = os.environ.get("EVIDENCE_LOCK_OWNER") or ""
+          lock = None
+          if lock_owner:
+              lock = {"key": "locks/isolated-eod.lock", "owner": lock_owner,
+                      "uuid": os.environ.get("EVIDENCE_LOCK_UUID") or "",
+                      "generation": int(os.environ.get("EVIDENCE_LOCK_GENERATION") or 0),
+                      "track": os.environ["TRACK"], "build_id": os.environ["BUILD_ID"]}
+          evidence = {
+              "repo": os.environ["GITHUB_REPOSITORY"],
+              "track": os.environ["TRACK"],
+              "transition": os.environ["TRANSITION"],
+              "build_id": os.environ["BUILD_ID"],
+              "set_sha256": os.environ.get("SET_SHA256") or "",
+              "bundle_key": os.environ.get("BUNDLE_KEY") or "",
+              "trading_date": os.environ["TRADING_DATE"],
+              "base_commit": os.environ["BASE_COMMIT"],
+              "commit": commit,
+              "tree_sha": tree,
+              "w3_run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "parent_run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "pages_run_id": int(pages_run) if pages_run.isdigit() else None,
+              "lock": lock,
+              "pushed": os.environ.get("PUSHED", "true") == "true",
+              "http_verified": bool(pages_run),
+          }
+          path = os.environ.get("EVIDENCE_PATH", "track-deploy-evidence.json")
+          with open(path, "w", encoding="utf-8") as handle:
+              json.dump(evidence, handle, ensure_ascii=False, indent=2)
+          print(json.dumps(evidence, ensure_ascii=False))
+          PY
+          if [ -f track-deploy-evidence.json ]; then
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            cat track-deploy-evidence.json >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload evidence artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-deploy-evidence
+          path: track-deploy-evidence.json
+          if-no-files-found: warn
+
+      - name: Release rollback shared lock on failure
+        if: ${{ failure() && endsWith(inputs.transition, '_rollback') }}
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_QA_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_QA_SECRET_ACCESS_KEY }}
+          PROD_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, sys
+          import boto3
+          from botocore.config import Config
+          from botocore.exceptions import ClientError
+          lease_path = pathlib.Path("_approved/lock-lease.json")
+          if not lease_path.is_file():
+              sys.exit(0)
+          lease = json.loads(lease_path.read_text(encoding="utf-8"))
+          bucket = os.environ["R2_BUCKET"]
+          if bucket != "labwons-database-qa" or bucket == os.environ.get("PROD_BUCKET"):
+              sys.exit("isolated QA bucket required")
+          client = boto3.client("s3",
+              endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+              aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+              config=Config(signature_version="s3v4", retries={"max_attempts": 2}))
+          key = "locks/isolated-eod.lock"
+          try:
+              response = client.get_object(Bucket=bucket, Key=key)
+              current = json.loads(response["Body"].read())
+              etag = response.get("ETag")
+          except ClientError as error:
+              print("no shared lock to release: " + type(error).__name__)
+              sys.exit(0)
+          owned = (current.get("owner") == lease.get("owner")
+                   and current.get("uuid") == lease.get("uuid")
+                   and int(current.get("generation") or 0) == int(lease.get("generation") or 0))
+          if not owned:
+              print("shared lock owner changed — not releasing")
+              sys.exit(0)
+          client.delete_object(Bucket=bucket, Key=key, **({"IfMatch": etag} if etag else {}))
+          print("rollback shared lock released on failure")
+          PY
