@@ -1,0 +1,204 @@
+{
+  "kind": "qa-release-approval",
+  "version": 1,
+  "release_id": "99bb6119cd404e5c94d72103511703c5",
+  "repository": "labwons/labwons-publish-qa",
+  "bucket": "labwons-database-qa",
+  "workflow": ".github/workflows/deploy.yml",
+  "track": "system",
+  "transition": "system_rollback",
+  "stage": {
+    "to": "legacy_root",
+    "from": "system_mounted"
+  },
+  "build_id": "20261217-015638-sy20",
+  "scope": "isolated",
+  "rights": {
+    "rights_complete": false,
+    "live_deploy_allowed": false
+  },
+  "source": {
+    "commit": "c3fea969e8dfed7b429b61260708b48493a8eecb",
+    "docs_tree_sha": "dfc8238e95c32e68750bb4175fe9f4d5a19d1885",
+    "files": [
+      {
+        "path": "bubble/index.html",
+        "sha256": "ba806829928e121c37174338b96d3a733abac2add8ba18bb5601667df25d30cb",
+        "size": 25128
+      },
+      {
+        "path": "feed.xml",
+        "sha256": "434a27af7229aefda29f651f85c75c82f97cc7ec7fc20742b85c906176e84a45",
+        "size": 1349
+      },
+      {
+        "path": "index.html",
+        "sha256": "50a4b70a24ef54552442946c6a4bf7e555a35a1fb17979077db4c1b1c900df45",
+        "size": 928
+      },
+      {
+        "path": "robots.txt",
+        "sha256": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+        "size": 26
+      },
+      {
+        "path": "sitemap.xml",
+        "sha256": "ba9b6f2c53b68c5a71ee1227c4a6a10e049ebe2aadab0986cb885fc79126046d",
+        "size": 803
+      },
+      {
+        "path": "stocks/990001/index.html",
+        "sha256": "11f57bf911e520852a759b680cd7c7a1ae9bf50ffbbfb5a7a11139bc2db3d1e1",
+        "size": 114195
+      },
+      {
+        "path": "stocks/990002/index.html",
+        "sha256": "420d2807111a6bb4fdf95f38c59dc298b71710e7ff5da2d1220eb0ef560dd7f4",
+        "size": 114120
+      },
+      {
+        "path": "stocks/990003/index.html",
+        "sha256": "363cc78236d272f4895e459b493d414678822d410d05f77b24c825706032aa52",
+        "size": 114126
+      },
+      {
+        "path": "system/bubble/index.html",
+        "sha256": "0a228cdc041d85aebc65ad0a187902d63f4eaeada8172cefe3113225deb362e8",
+        "size": 25147
+      },
+      {
+        "path": "system/feed.xml",
+        "sha256": "b80ff05862a58da70c6e4148af2220577ae525afed73cb6f1e584a99977e9b81",
+        "size": 1377
+      },
+      {
+        "path": "system/index.html",
+        "sha256": "9f189aefacc5f6734eb216f27a61a78a9b8a73b6820a7b0ed294dffac30b8912",
+        "size": 942
+      },
+      {
+        "path": "system/sitemap.xml",
+        "sha256": "f94f0513773b2c35a7b324a774cd42ad2d84ccf87d9fdd7029fb55a85410c27b",
+        "size": 831
+      },
+      {
+        "path": "system/stocks/990001/index.html",
+        "sha256": "40839142c7d59c40920cb8a5c4dfb354e90a6a24a40e8f5a65013f45c5449c99",
+        "size": 113884
+      },
+      {
+        "path": "system/stocks/990002/index.html",
+        "sha256": "b84894beeaa0c6a7018368f6c98e229711819b85d2d7f94d0edf7f9093df64f6",
+        "size": 113809
+      },
+      {
+        "path": "system/stocks/990003/index.html",
+        "sha256": "06396f3ac289c6ffa48c301ef852a57a10b705d387045c133937ab07979bd782",
+        "size": 113815
+      }
+    ],
+    "fingerprint": "sha256:51054f491658ec71beedeac513f8e204a1d5c2ae5aab66b169714a30f344ae6f",
+    "state": "system_mounted"
+  },
+  "target": {
+    "docs_tree_sha": "5bbcb31923b3a54473525bb78d0ebed22be2fa10",
+    "files": [
+      {
+        "path": "bubble/index.html",
+        "sha256": "ba806829928e121c37174338b96d3a733abac2add8ba18bb5601667df25d30cb",
+        "size": 25128
+      },
+      {
+        "path": "feed.xml",
+        "sha256": "434a27af7229aefda29f651f85c75c82f97cc7ec7fc20742b85c906176e84a45",
+        "size": 1349
+      },
+      {
+        "path": "index.html",
+        "sha256": "50a4b70a24ef54552442946c6a4bf7e555a35a1fb17979077db4c1b1c900df45",
+        "size": 928
+      },
+      {
+        "path": "robots.txt",
+        "sha256": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1",
+        "size": 26
+      },
+      {
+        "path": "sitemap.xml",
+        "sha256": "ba9b6f2c53b68c5a71ee1227c4a6a10e049ebe2aadab0986cb885fc79126046d",
+        "size": 803
+      },
+      {
+        "path": "stocks/990001/index.html",
+        "sha256": "11f57bf911e520852a759b680cd7c7a1ae9bf50ffbbfb5a7a11139bc2db3d1e1",
+        "size": 114195
+      },
+      {
+        "path": "stocks/990002/index.html",
+        "sha256": "420d2807111a6bb4fdf95f38c59dc298b71710e7ff5da2d1220eb0ef560dd7f4",
+        "size": 114120
+      },
+      {
+        "path": "stocks/990003/index.html",
+        "sha256": "363cc78236d272f4895e459b493d414678822d410d05f77b24c825706032aa52",
+        "size": 114126
+      }
+    ],
+    "fingerprint": "sha256:e3bbf8585f35cd47c1928360a7ebbfebea9d64860da0c78a2b829d58bb5ef869",
+    "state": "legacy_root",
+    "track_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "history": {
+    "base_commit": "4db64fea8750b2de17e51ad751d14aae2fad25ee",
+    "accepted": [
+      "eb59203bb0320910b9a01940f37ab55063646523",
+      "b973aef18adabf846513134d7211bb6a7f1ed624",
+      "6ddba1ee3c387ec4dafd7a73642bfba389f3b07b"
+    ],
+    "require_first_parent": "6ddba1ee3c387ec4dafd7a73642bfba389f3b07b",
+    "allowed_paths": [
+      ".github/workflows/deploy.yml",
+      "release/approval.json",
+      "scripts/qa_release.py"
+    ],
+    "allowed_deletions": [
+      ".github/workflows/deploy-approved.yml",
+      ".github/workflows/qa-r2-readonly.yml",
+      ".github/workflows/recovery-ci.yml",
+      "scripts/apply_track_bundle.py",
+      "scripts/recovery_guard.py",
+      "scripts/verify_qa.py"
+    ]
+  },
+  "pointer": {
+    "key": "qa/system/deployments/pages.json",
+    "etag": "fbb5a0ad64214bc39cf62574916831e6",
+    "body_sha256": "9bc8f9ec1ec618e2f448f208f2adb1a6feec26021f3f7fdeaa3bc0aa766cea2c",
+    "build_id": "20261217-015638-sy20",
+    "stage": "system_mounted",
+    "commit": "c3fea969e8dfed7b429b61260708b48493a8eecb",
+    "tree_fingerprint": "sha256:51054f491658ec71beedeac513f8e204a1d5c2ae5aab66b169714a30f344ae6f",
+    "receipt_key": "qa/system/receipts/20261217-015638-sy20/49955507928-1.json",
+    "receipt_sha256": "74184fe238c8ffe8cd3bd854b008774eeeac71bd91ec696b689cdc548e5cb500",
+    "receipt_etag": "058a71f56f8776f7dbbf0552ccecb914"
+  },
+  "legacy_root": {
+    "key": "deployments/pages.json",
+    "etag": "0efa1c581f70d8edeb62a3d23511f398",
+    "body_sha256": "0af60e8b9f7c62750698856f6df68c9eaaa7914294cfaf9d438b1a589067326b"
+  },
+  "removed_paths": [
+    "system/bubble/index.html",
+    "system/feed.xml",
+    "system/index.html",
+    "system/sitemap.xml",
+    "system/stocks/990001/index.html",
+    "system/stocks/990002/index.html",
+    "system/stocks/990003/index.html"
+  ],
+  "added_paths": [],
+  "modified_paths": [],
+  "approved_by": "labwons",
+  "approved_at": "2026-12-21T06:20:05Z",
+  "expires_at": "2026-12-24T06:20:05Z"
+}
