@@ -1,0 +1,74 @@
+# ┌ 변경 이력 (Change Log) ─────────────────────────────
+# │ DATE             | AUTHOR | 수정내용
+# │ 2026-12-21 14:13 | 아영   | 신규 생성 · ISS-0020 QA 원문 읽기 전용 검증
+# └─────────────────────────────────────────────────────
+name: QA R2 read-only verification
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  inspect:
+    if: github.repository == 'labwons/labwons-publish-qa' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    environment: qa-deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install existing QA SDK without credentials
+        run: python3 -m pip install --quiet boto3==1.45.5
+      - name: Compare six S3 GetObject responses
+        shell: python
+        env:
+          ACCOUNT: ${{ vars.R2_QA_ACCOUNT_ID || secrets.R2_QA_ACCOUNT_ID }}
+          BUCKET: ${{ vars.R2_QA_BUCKET || secrets.R2_QA_BUCKET }}
+          RO_ID: ${{ secrets.R2_QA_READ_ACCESS_KEY_ID }}
+          RO_SECRET: ${{ secrets.R2_QA_READ_SECRET_ACCESS_KEY }}
+          RW_ID: ${{ secrets.R2_QA_ACCESS_KEY_ID }}
+          RW_SECRET: ${{ secrets.R2_QA_SECRET_ACCESS_KEY }}
+        run: |
+          import hashlib, logging, os, re
+          import boto3
+          from botocore.config import Config
+          from botocore.exceptions import ClientError
+
+          logging.disable(logging.CRITICAL)
+          account, bucket = os.environ["ACCOUNT"], os.environ["BUCKET"]
+          if not re.fullmatch("[0-9a-f]{32}", account) or bucket != "labwons-database-qa":
+              raise SystemExit("BLOCKED: QA configuration")
+          pairs = [(role, os.environ[role+"_ID"], os.environ[role+"_SECRET"]) for role in ("RO", "RW")]
+          if not all(key and secret for _, key, secret in pairs):
+              raise SystemExit("BLOCKED: incomplete pair")
+          if pairs[0][1] == pairs[1][1] or pairs[0][2] == pairs[1][2]:
+              raise SystemExit("BLOCKED: credentials not distinct")
+          expected = {
+              "qa/system/deployments/pages.json": (1074, "fbb5a0ad64214bc39cf62574916831e6", "9bc8f9ec1ec618e2f448f208f2adb1a6feec26021f3f7fdeaa3bc0aa766cea2c"),
+              "qa/system/receipts/20261217-015638-sy20/49955507928-1.json": (1095, "058a71f56f8776f7dbbf0552ccecb914", "74184fe238c8ffe8cd3bd854b008774eeeac71bd91ec696b689cdc548e5cb500"),
+              "deployments/pages.json": (3290, "0efa1c581f70d8edeb62a3d23511f398", "0af60e8b9f7c62750698856f6df68c9eaaa7914294cfaf9d438b1a589067326b"),
+          }
+          failed = False
+          for role, key, secret in pairs:
+              try:
+                  client = boto3.client("s3", endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
+                      region_name="auto", aws_access_key_id=key, aws_secret_access_key=secret,
+                      config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
+                                    retries={"total_max_attempts": 1}, connect_timeout=5, read_timeout=10))
+                  for path, reference in expected.items():
+                      response = client.get_object(Bucket=bucket, Key=path)
+                      with response["Body"] as stream:
+                          raw = stream.read(reference[0]+1)
+                      observed = (len(raw), response["ETag"].strip('"'), hashlib.sha256(raw).hexdigest())
+                      if response["ContentLength"] != len(raw) or observed != reference:
+                          print(role, path, "GET OK, fingerprint mismatch")
+                          failed = True
+                      else:
+                          print(role, path, "PASS", *observed)
+              except ClientError as exc:
+                  code = exc.response.get("Error", {}).get("Code")
+                  print(role, "GET failed", code if code in {
+                      "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch",
+                      "NoSuchKey", "NoSuchBucket", "ExpiredToken"} else "S3 error")
+                  failed = True
+              except Exception:
+                  print(role, "BLOCKED: SDK or transport")
+                  failed = True
+          if failed:
+              raise SystemExit(1)
