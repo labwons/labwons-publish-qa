@@ -1,0 +1,97 @@
+# ┌ 변경 이력 (Change Log) ─────────────────────────────
+# │ DATE             | AUTHOR | 수정내용
+# │ 2026-12-23 14:07 | 아영   | 최종 명세 대조 및 제외 URL 결속
+# └─────────────────────────────────────────────────────
+name: QA static only
+run-name: QA ${{ inputs.mode }} @ ${{ inputs.main_sha }} / ${{ inputs.tree }} / ${{ inputs.review }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [publish, restore]
+        required: true
+      main_sha:
+        type: string
+        required: true
+      tree:
+        type: string
+        required: true
+      authorization:
+        type: string
+        required: true
+      review:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: qa-pages
+  cancel-in-progress: false
+env:
+  REVIEWED_TREE: d6a95aa660553544ab77e45ac22ab551850426d2e796e88a75fb271425ad9621
+  RESTORE_TREE: 6ee9d8d68fe17277def49322601188ae718bccb7789d23d164ce12e027e94fd8
+  MODE: ${{ inputs.mode }}
+  MAIN_SHA: ${{ inputs.main_sha }}
+  TREE: ${{ inputs.tree }}
+  AUTHORIZATION: ${{ inputs.authorization }}
+  REVIEW: ${{ inputs.review }}
+jobs:
+  verify:
+    if: github.repository == 'labwons/labwons-publish-qa' && github.ref == 'refs/heads/main' && github.sha == inputs.main_sha && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: qa-deploy
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm protected environments and current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            publish) test "$TREE" = "$REVIEWED_TREE" ;;
+            restore) test "$TREE" = "$RESTORE_TREE" ;;
+            *) exit 1 ;;
+          esac
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$MAIN_SHA"
+          for name in qa-deploy github-pages; do
+            gh api "repos/$GITHUB_REPOSITORY/environments/$name/deployment-branch-policies" |
+              jq -e '.total_count == 1 and .branch_policies[0].name == "main" and .branch_policies[0].type == "branch"'
+          done
+          gh api "repos/$GITHUB_REPOSITORY/environments/qa-deploy" |
+            jq -e 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length) > 0)'
+      - run: python3 scripts/static_gate.py stage
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
+        with:
+          path: static-output/docs
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: github-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Reject stale approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$MAIN_SHA"
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+  public:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 scripts/static_gate.py public
